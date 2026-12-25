@@ -28,3 +28,13 @@ data/*
 # and the entire model upgrade does nothing.
 !data/idf.json
 !data/quality.json
+
+# Terraform working files. The state itself lives in Azure Storage (infra/providers.tf); a local copy
+# would hold resource ids and could drift from the real one. .terraform.lock.hcl IS committed: it pins
+# the exact provider build, the same job package-lock.json does for npm.
+infra/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+# Saved plans can contain resource values in plain text.
+*.tfplan
