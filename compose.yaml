@@ -1,0 +1,14 @@
+# Local development with Docker: `docker compose up --build`, then open http://localhost:3001.
+#
+# One service for now. Stage 2 adds Postgres here, which is when Compose starts earning its keep:
+# it starts both containers on a shared network with one command.
+
+services:
+  api:
+    build: .
+    ports:
+      - "3001:3001"
+    # Local only. In Azure the key comes from Key Vault, and no .env file exists in the image.
+    env_file:
+      - path: .env
+        required: false
