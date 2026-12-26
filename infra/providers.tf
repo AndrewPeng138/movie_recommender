@@ -13,6 +13,13 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.16"
     }
+
+    # Microsoft's plugin that sends requests straight to Azure's own interface. Used only where azurerm
+    # cannot express a setting yet: see the Container Apps environment in main.tf.
+    azapi = {
+      source  = "Azure/azapi"
+      version = "~> 2.14"
+    }
   }
 
   # State lives in Azure Storage, not on the laptop. A local state file is lost with the laptop, and
@@ -38,3 +45,6 @@ provider "azurerm" {
   # to register a large default set on every run.
   resource_provider_registrations = "none"
 }
+
+# Signs in the same way as azurerm: your Azure CLI login, and ARM_SUBSCRIPTION_ID for the subscription.
+provider "azapi" {}

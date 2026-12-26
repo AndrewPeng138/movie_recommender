@@ -24,5 +24,14 @@ output "app_identity_id" {
 }
 
 output "container_app_environment_id" {
-  value = azurerm_container_app_environment.app.id
+  value = azapi_resource.environment.id
+}
+
+output "container_app_name" {
+  value = azurerm_container_app.app.name
+}
+
+output "app_url" {
+  description = "Public address of the backend. Vercel's /api/* rewrite points here after the cutover PR."
+  value       = "https://${azurerm_container_app.app.ingress[0].fqdn}"
 }

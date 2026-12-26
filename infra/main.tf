@@ -4,8 +4,6 @@
 # Everything here lives in one resource group, so the whole app can be removed with
 # `terraform destroy`. The storage account for state and the eval corpus is deliberately outside it
 # (see infra/bootstrap.sh).
-#
-# The container app itself is added on Day 3. This file holds what it will depend on.
 # ---------------------------------------------------------------------------------------------------
 
 data "azurerm_client_config" "current" {}
@@ -57,20 +55,45 @@ resource "azurerm_log_analytics_workspace" "app" {
 
 # --- Container Apps environment -----------------------------------------------------------------------
 
-# The shared host that container apps (and Stage 2's scheduled sync job) run in. Consumption-only:
+# The shared host that container apps (and Stage 2's scheduled sync job) run in. Consumption only:
 # billed per second while running, nothing while scaled to zero.
-resource "azurerm_container_app_environment" "app" {
-  name                       = "cae-movierec"
-  location                   = azurerm_resource_group.app.location
-  resource_group_name        = azurerm_resource_group.app.name
-  logs_destination           = "log-analytics"
-  log_analytics_workspace_id = azurerm_log_analytics_workspace.app.id
+#
+# Written with azapi, not azurerm, for one setting. Azure now creates an environment in "Express" mode
+# unless the request names a mode, and Express cannot read Key Vault secrets, run two revisions side
+# by side, or run jobs. azurerm 5.16 cannot name a mode, so its environments come out Express (seen
+# on 2026-12-25: the container app was refused with ExpressKeyVaultSecretsNotSupported).
+# environmentMode first appears in the stable API in version 2026-07-01.
+resource "azapi_resource" "environment" {
+  type      = "Microsoft.App/managedEnvironments@2026-07-01"
+  name      = "cae-movierec"
+  parent_id = azurerm_resource_group.app.id
+  location  = azurerm_resource_group.app.location
 
-  # Azure attaches this profile to every new environment on its own. Declared here so the code
-  # matches what exists; without it, every plan proposes removing it.
-  workload_profile {
-    name                  = "Consumption"
-    workload_profile_type = "Consumption"
+  body = {
+    properties = {
+      environmentMode = "WorkloadProfiles"
+      workloadProfiles = [{
+        name                = "Consumption"
+        workloadProfileType = "Consumption"
+      }]
+      appLogsConfiguration = {
+        destination = "log-analytics"
+        logAnalyticsConfiguration = {
+          customerId = azurerm_log_analytics_workspace.app.workspace_id
+        }
+      }
+    }
+  }
+
+  # The workspace key is sent to Azure but never saved in the state file.
+  sensitive_body = {
+    properties = {
+      appLogsConfiguration = {
+        logAnalyticsConfiguration = {
+          sharedKey = azurerm_log_analytics_workspace.app.primary_shared_key
+        }
+      }
+    }
   }
 }
 
@@ -155,8 +178,8 @@ resource "azurerm_role_assignment" "github_eval_corpus_reader" {
   principal_id         = azurerm_user_assigned_identity.github_eval.principal_id
 }
 
-# Deploy job: only runs in the GitHub `production` environment, which only main can use. Its access to
-# the container app is granted on Day 3, once the app exists.
+# Deploy job: only runs in the GitHub `production` environment, which only main can use. It can change
+# the container app and nothing else (see github_deploy_app below).
 resource "azurerm_user_assigned_identity" "github_deploy" {
   name                = "id-movierec-gh-deploy"
   location            = azurerm_resource_group.app.location
@@ -169,4 +192,99 @@ resource "azurerm_federated_identity_credential" "github_deploy" {
   issuer                    = local.github_oidc_issuer
   audience                  = ["api://AzureADTokenExchange"]
   subject                   = "repo:${var.github_repo}:environment:production"
+}
+
+# --- The backend -------------------------------------------------------------------------------------
+
+resource "azurerm_container_app" "app" {
+  name                         = "ca-movierec"
+  resource_group_name          = azurerm_resource_group.app.name
+  container_app_environment_id = azapi_resource.environment.id
+  workload_profile_name        = "Consumption"
+
+  # Multiple mode keeps the old version running beside a new one, so a deploy can test the new one
+  # with no users on it and only then move traffic over. Single mode swaps straight away.
+  revision_mode = "Multiple"
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.app.id]
+  }
+
+  # A reference to the vault, not the key itself: Container Apps fetches the value with the app's
+  # identity, so it never passes through Terraform or its state file. The address is built by hand
+  # because a data source lookup would copy the secret's value into state.
+  secret {
+    name                = "tmdb-api-key"
+    key_vault_secret_id = "${azurerm_key_vault.app.vault_uri}secrets/tmdb-api-key"
+    identity            = azurerm_user_assigned_identity.app.id
+  }
+
+  ingress {
+    external_enabled = true
+    target_port      = 3001
+
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    # Scale to zero when idle, and never past one copy. One copy means one in-memory cache, the same as
+    # Render today. Two would each start empty and split the cache hits.
+    min_replicas = 0
+    max_replicas = 1
+
+    container {
+      name   = "api"
+      image  = var.initial_image
+      cpu    = 0.25
+      memory = "0.5Gi"
+
+      env {
+        name        = "TMDB_API_KEY"
+        secret_name = "tmdb-api-key"
+      }
+
+      # No ALLOWED_ORIGINS, matching Render, which does not set it either. The browser never calls the
+      # API from another site: Vercel forwards /api/* to the backend, so page and API share an address.
+
+      # Liveness restarts a copy that stops answering. Readiness holds traffic back until a new copy
+      # answers. /api/health never calls TMDB, so frequent checks cost nothing.
+      liveness_probe {
+        transport = "HTTP"
+        port      = 3001
+        path      = "/api/health"
+      }
+
+      readiness_probe {
+        transport = "HTTP"
+        port      = 3001
+        path      = "/api/health"
+      }
+    }
+  }
+
+  lifecycle {
+    # Terraform owns the app's shape; the deploy job owns which image runs and who gets traffic.
+    # Without this, every `terraform apply` would roll the app back to initial_image.
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].revision_suffix,
+      ingress[0].traffic_weight,
+    ]
+  }
+
+  # The app reads the key at startup, so its identity must already have vault access. This only matters
+  # when everything is built from scratch, as in the teardown drill.
+  depends_on = [azurerm_role_assignment.app_secrets_user]
+}
+
+# Contributor on this one app only: enough to create revisions and move traffic, nothing else in the
+# subscription.
+resource "azurerm_role_assignment" "github_deploy_app" {
+  scope                = azurerm_container_app.app.id
+  role_definition_name = "Contributor"
+  principal_id         = azurerm_user_assigned_identity.github_deploy.principal_id
 }

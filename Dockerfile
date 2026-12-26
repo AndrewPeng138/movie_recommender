@@ -10,6 +10,10 @@
 # modules, so musl versus glibc does not matter.
 FROM node:22-alpine
 
+# Links the published image to this repository on GitHub. That link is what lets the repository's own
+# GitHub Actions runs push new versions of it without a separate access token.
+LABEL org.opencontainers.image.source="https://github.com/AndrewPeng138/movie_recommender"
+
 WORKDIR /app
 
 # Dependencies first, application second. Docker caches each instruction as a layer and reuses it

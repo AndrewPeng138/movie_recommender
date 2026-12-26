@@ -21,3 +21,9 @@ variable "shared_storage_account" {
   type        = string
   default     = "stmovierecf082bd"
 }
+
+variable "initial_image" {
+  description = "Image the container app is created with. Used only on first creation: after that the deploy job picks the image, and Terraform ignores it."
+  type        = string
+  default     = "ghcr.io/andrewpeng138/movie-recommender:8ac8b1e0ff982d93a27beb7508b37fb994b0ef09"
+}
