@@ -90,3 +90,62 @@ jobs:
 
           kill $SERVER_PID 2>/dev/null || true
           echo "Boot check passed."
+
+  # Blocks a change that lowers recommendation quality. Runs the evaluation harness against the frozen
+  # TMDB corpus and fails if hit rate or precision falls below eval/baseline.json (see eval/gate.js).
+  eval-gate:
+    name: Evaluation gate
+    runs-on: ubuntu-latest
+
+    # id-token lets the job ask GitHub for a signed token naming this repo and event. Azure exchanges
+    # it for a short-lived login (infra/main.tf, github_eval), so no Azure password is stored here.
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # This identity can read the corpus container and nothing else. The ids are repository
+      # variables, not secrets: they name an identity but grant nothing without GitHub's token.
+      - name: Sign in to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_EVAL_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The frozen corpus (978 MB of TMDB responses) is not in git: it is too large, and it was built
+      # once on purpose so every run measures the same data (docs/CORPUS.md).
+      - name: Download the frozen corpus
+        run: |
+          az storage blob download --auth-mode login --account-name stmovierecf082bd \
+            --container-name corpus --name corpus.tar.gz --file corpus.tar.gz --only-show-errors
+          ls -lh corpus.tar.gz
+
+      # Downloaded fresh from GroupLens each run: its licence forbids redistributing it, so it is
+      # never stored by this project.
+      - name: Download MovieLens
+        run: node scripts/fetch-dataset.js
+
+      # Proves this run uses the same inputs the baseline was measured on. GroupLens updates
+      # ml-latest-small from time to time; if it ever does, this fails loudly rather than letting the
+      # gate silently compare scores measured on different data.
+      - name: Verify the inputs match the baseline
+        run: sha256sum --check eval/corpus.sha256
+
+      - name: Unpack the corpus
+        run: tar -xzf corpus.tar.gz && rm corpus.tar.gz
+
+      - name: Run the evaluation gate
+        run: node eval/gate.js

@@ -33,6 +33,7 @@
  *
  * Usage:
  *   node eval/harness.js [--limit N] [--seed N] [--split tune|test|all] [--model legacy]
+ *                        [--out results.json]
  */
 
 const fs = require('fs');
@@ -194,6 +195,7 @@ function parseArgs() {
         params: get('--params', ''),
         mmr: args.includes('--mmr'),
         mmrLambda: Number(get('--mmr-lambda', 0.8)),
+        out: get('--out', ''),
         verbose: args.includes('--verbose')
     };
 }
@@ -399,7 +401,7 @@ async function runInstance(instance, model, { generator, cfModel, mmr = false, m
 
 async function main() {
     const { limit, seed, split, model: modelName, generator, targets, params, mmr, mmrLambda,
-        verbose } = parseArgs();
+        out, verbose } = parseArgs();
     const started = Date.now();
 
     if (!isDownloaded()) {
@@ -507,7 +509,9 @@ async function main() {
     // The split MUST be in the filename. Without it a test-split run silently overwrites the
     // all-split results for the same model — which happened, and destroyed a recorded baseline until
     // it was recovered from git.
-    const outPath = path.join(__dirname, '..', 'data',
+    //
+    // --out exists for eval/gate.js, whose runs are checks, not results worth recording.
+    const outPath = out ? path.resolve(out) : path.join(__dirname, '..', 'data',
         `results-${model.name}-${generator}-${targets}-${split}`
         + `${params ? `-${params.replace(/[=,]/g, '')}` : ''}`
         + `${mmr ? `-mmr${mmrLambda}` : ''}.json`);
@@ -523,6 +527,9 @@ async function main() {
         seed, split, limit,
         instancesEvaluated: outcomes.length,
         skipped,
+        // Cache misses: lookups the frozen corpus could not answer, each of which went to TMDB.
+        // Anything above zero means this run did not measure the frozen corpus alone.
+        tmdbRequestsSent: stats.misses,
         recordedAt: new Date().toISOString(),
         report
     }, null, 2)}\n`);
