@@ -3,7 +3,7 @@
  * revision's own address while it still has no visitors, and against the public address after
  * visitors are moved over. It exits non-zero on the first failed check, which stops the deploy.
  *
- * Usage: node scripts/smoke-test.js <base-url> <expected-git-sha>
+ * Usage: node scripts/smoke-check.js <base-url> <expected-git-sha>
  *
  * Checks, in order:
  *   1. /api/health answers, reports the expected commit, and says the TMDB key is present
@@ -19,7 +19,7 @@
 
 const [baseUrl, expectedSha] = process.argv.slice(2);
 if (!baseUrl || !expectedSha) {
-    console.error('Usage: node scripts/smoke-test.js <base-url> <expected-git-sha>');
+    console.error('Usage: node scripts/smoke-check.js <base-url> <expected-git-sha>');
     process.exit(2);
 }
 

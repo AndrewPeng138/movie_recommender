@@ -273,7 +273,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v4
 
-      # For scripts/smoke-test.js, which uses only what Node has built in.
+      # For scripts/smoke-check.js, which uses only what Node has built in.
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -324,7 +324,7 @@ jobs:
       - name: Smoke test the new version
         run: |
           FQDN=$(az containerapp revision show -n "$APP" -g "$RG" --revision "$REVISION" --query properties.fqdn -o tsv)
-          node scripts/smoke-test.js "https://${FQDN}" "$GITHUB_SHA"
+          node scripts/smoke-check.js "https://${FQDN}" "$GITHUB_SHA"
 
       - name: Move visitors to the new version
         run: az containerapp ingress traffic set -n "$APP" -g "$RG" --revision-weight "${REVISION}=100" -o table
@@ -332,7 +332,7 @@ jobs:
       - name: Smoke test the public address
         run: |
           FQDN=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
-          node scripts/smoke-test.js "https://${FQDN}" "$GITHUB_SHA"
+          node scripts/smoke-check.js "https://${FQDN}" "$GITHUB_SHA"
           {
             echo "### Released ${REVISION}"
             echo ""
