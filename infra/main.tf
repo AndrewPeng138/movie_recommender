@@ -178,8 +178,10 @@ resource "azurerm_role_assignment" "github_eval_corpus_reader" {
   principal_id         = azurerm_user_assigned_identity.github_eval.principal_id
 }
 
-# Deploy job: only runs in the GitHub `production` environment, which only main can use. It can change
-# the container app and nothing else (see github_deploy_app below).
+# Deploy job: only runs in the GitHub `azure-production` environment, which only main can use. It can
+# change the container app and nothing else (see github_deploy_app below). Not `Production`: Vercel's
+# GitHub integration already uses that name for its own releases, and sharing it would mix the two
+# release histories.
 resource "azurerm_user_assigned_identity" "github_deploy" {
   name                = "id-movierec-gh-deploy"
   location            = azurerm_resource_group.app.location
@@ -191,7 +193,7 @@ resource "azurerm_federated_identity_credential" "github_deploy" {
   user_assigned_identity_id = azurerm_user_assigned_identity.github_deploy.id
   issuer                    = local.github_oidc_issuer
   audience                  = ["api://AzureADTokenExchange"]
-  subject                   = "repo:${var.github_repo}:environment:production"
+  subject                   = "repo:${var.github_repo}:environment:azure-production"
 }
 
 # --- The backend -------------------------------------------------------------------------------------

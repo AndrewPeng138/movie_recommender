@@ -1,8 +1,9 @@
 # ---------------------------------------------------------------------------------------------------
 # Continuous integration.
 #
-# `main` is production — Render auto-deploys from it — so this runs on every pull request targeting
-# main to make the merge gates self-enforcing rather than remembered.
+# `main` is production. Render auto-deploys from it, and the "Deploy to Azure" job at the bottom
+# releases it to Azure. So this runs on every pull request targeting main to make the merge gates
+# self-enforcing rather than remembered, and a release only happens after every check passes.
 #
 # Deliberately mirrors how Render builds: `npm ci` from the lockfile on a clean checkout. That catches
 # lockfile drift, which is the classic "works on my machine, fails on deploy" failure, because a local
@@ -16,11 +17,16 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # Lets a release be started by hand: to re-release main, or to rehearse the release job. Only main
+  # can actually release, because the azure-production environment allows no other branch.
+  workflow_dispatch:
 
-# Cancel superseded runs on the same branch — no value in linting an outdated commit.
+# A newer push to a pull request cancels the older run: no value in checking an outdated commit.
+# Never on main, though. A run there may be partway through a release, and cancelling it between
+# "new version created" and "visitors moved" would leave the release half done.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -149,3 +155,202 @@ jobs:
 
       - name: Run the evaluation gate
         run: node eval/gate.js
+
+  # The container version of the boot check above. That one stays, because Render still builds with
+  # npm ci rather than Docker; this one proves the image Azure runs is sound before it ships.
+  docker:
+    name: Docker check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Build the image
+        run: |
+          docker build --build-arg GIT_SHA=${{ github.sha }} -t movie-recommender:check .
+          docker image ls movie-recommender:check
+
+      # A placeholder key, because nothing here calls TMDB. Three things are checked: the frontend is
+      # served, /api/health reports this commit, and the boot log says the TF-IDF model loaded. The
+      # last one matters because a missing scoring file does not crash the server; it quietly falls
+      # back to the legacy scorer, so the image would otherwise look healthy.
+      - name: Run the image and check it
+        run: |
+          docker run -d --name api -p 3001:3001 -e TMDB_API_KEY=placeholder-not-a-real-key movie-recommender:check
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null http://localhost:3001/; then
+              echo "Container responded after ${i} attempt(s)."
+              break
+            fi
+            if [ "$i" = "30" ]; then
+              docker logs api
+              echo "::error::Container did not respond within 30 attempts."
+              exit 1
+            fi
+            sleep 1
+          done
+
+          HEALTH=$(curl -s http://localhost:3001/api/health)
+          echo "/api/health -> ${HEALTH}"
+          if ! echo "$HEALTH" | grep -q "\"version\":\"${{ github.sha }}\""; then
+            echo "::error::/api/health does not report commit ${{ github.sha }}."
+            exit 1
+          fi
+
+          docker logs api
+          if ! docker logs api 2>&1 | grep -q "TF-IDF model loaded"; then
+            echo "::error::The image started without the TF-IDF scoring files."
+            exit 1
+          fi
+          echo "Docker check passed."
+
+  # Formatting and internal consistency of infra/ only. It needs no Azure login: -backend=false skips
+  # the remote state, so this never reads or changes anything in Azure. Changes are still applied from
+  # a laptop with `terraform apply`.
+  terraform:
+    name: Terraform check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      # The same version used locally, so a formatting rule that changes between versions cannot make
+      # this disagree with the laptop.
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Install providers
+        run: terraform init -backend=false -input=false
+
+      - name: Validate
+        run: terraform validate
+
+  # Releases this commit to Azure Container Apps, without visitors ever reaching an untested version:
+  #   1. build the image and publish it to GitHub's registry
+  #   2. pin visitors to the version serving now, by name
+  #   3. start the new version beside it, with no visitors
+  #   4. smoke test the new version at its own address
+  #   5. move all visitors to it, then smoke test the public address
+  # If any step fails, visitors are put back on the old version and the new one is switched off.
+  deploy:
+    name: Deploy to Azure
+    needs: [lint, eval-gate, docker, terraform]
+    # Pushes (which only happen on main) and manual runs. Pull requests never release.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    # The environment is the real lock. Azure only accepts a login from a job in azure-production
+    # (infra/main.tf, github_deploy), and GitHub only lets main use that environment.
+    environment: azure-production
+
+    # Separate from the workflow's group, and never cancelled: two releases at once could each pin
+    # visitors to a different version. A newer release waits for the running one to finish.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
+    permissions:
+      id-token: write
+      contents: read
+      packages: write
+
+    env:
+      IMAGE: ghcr.io/andrewpeng138/movie-recommender:${{ github.sha }}
+      APP: ca-movierec
+      RG: rg-movierec
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      # For scripts/smoke-test.js, which uses only what Node has built in.
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # GITHUB_TOKEN is a password GitHub creates for this run and revokes when it ends. Nothing is
+      # stored. It can push only because the package grants this repository write access.
+      - name: Sign in to GitHub's container registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # Tagged with the full commit id, never "latest", so every version stays addressable and a
+      # rollback can name exactly what to run.
+      - name: Build and publish the image
+        run: |
+          docker build --build-arg GIT_SHA=${{ github.sha }} -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Sign in to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_DEPLOY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Traffic may be set to "whatever is newest", which would hand the new version every visitor the
+      # moment it exists. Naming the current version first means the new one starts with none.
+      - name: Pin visitors to the current version
+        run: |
+          CURRENT=$(az containerapp revision list -n "$APP" -g "$RG" \
+            --query "[?properties.trafficWeight > \`0\`].name | [0]" -o tsv)
+          if [ -z "$CURRENT" ]; then
+            echo "::error::No version is receiving visitors, so there is nothing safe to roll back to."
+            exit 1
+          fi
+          az containerapp ingress traffic set -n "$APP" -g "$RG" --revision-weight "${CURRENT}=100" -o none
+          echo "Visitors pinned to ${CURRENT}."
+          echo "CURRENT=${CURRENT}" >> "$GITHUB_ENV"
+
+      # The name carries the commit, plus the run number and attempt so a re-run of the same commit
+      # does not collide with the name it used last time. It starts with a letter to be safe.
+      - name: Start the new version with no visitors
+        run: |
+          SUFFIX="sha-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          echo "REVISION=${APP}--${SUFFIX}" >> "$GITHUB_ENV"
+          az containerapp update -n "$APP" -g "$RG" --image "$IMAGE" --revision-suffix "$SUFFIX" -o none
+          az containerapp ingress traffic show -n "$APP" -g "$RG" -o table
+
+      - name: Smoke test the new version
+        run: |
+          FQDN=$(az containerapp revision show -n "$APP" -g "$RG" --revision "$REVISION" --query properties.fqdn -o tsv)
+          node scripts/smoke-test.js "https://${FQDN}" "$GITHUB_SHA"
+
+      - name: Move visitors to the new version
+        run: az containerapp ingress traffic set -n "$APP" -g "$RG" --revision-weight "${REVISION}=100" -o table
+
+      - name: Smoke test the public address
+        run: |
+          FQDN=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
+          node scripts/smoke-test.js "https://${FQDN}" "$GITHUB_SHA"
+          {
+            echo "### Released ${REVISION}"
+            echo ""
+            echo "Public address: https://${FQDN}"
+            echo ""
+            echo "The previous version, \`${CURRENT}\`, is still running with no visitors. To roll back:"
+            echo ""
+            echo "    az containerapp ingress traffic set -n ${APP} -g ${RG} --revision-weight ${CURRENT}=100"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Runs only when something above failed after visitors were pinned. Putting visitors back is
+      # harmless if they never moved, so it is always done; then the new version is switched off, if
+      # it got as far as existing.
+      - name: Roll back
+        if: failure() && env.CURRENT != ''
+        run: |
+          az containerapp ingress traffic set -n "$APP" -g "$RG" --revision-weight "${CURRENT}=100" -o none
+          if [ -n "$REVISION" ] && az containerapp revision show -n "$APP" -g "$RG" --revision "$REVISION" -o none 2>/dev/null; then
+            az containerapp revision deactivate -n "$APP" -g "$RG" --revision "$REVISION" -o none
+          fi
+          echo "::error::Release failed. Visitors are on ${CURRENT}; ${REVISION:-the new version} was switched off."

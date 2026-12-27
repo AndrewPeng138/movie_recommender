@@ -40,6 +40,8 @@ module.exports = [
                 console: 'readonly',
                 // Node 18+ exposes fetch globally; the node-fetch dependency was dropped in Phase 1.
                 fetch: 'readonly',
+                // Built into Node 18+ too; scripts/smoke-test.js uses it to time out each request.
+                AbortSignal: 'readonly',
                 URL: 'readonly',
                 URLSearchParams: 'readonly',
                 Buffer: 'readonly',
