@@ -110,9 +110,11 @@ independently; weak ones ("make it work") force constant clarification.
 ## Critical context
 
 **`main` is production.** Render auto-deploys from it at
-<https://movie-recommender-t547.onrender.com/>. **Merging a PR ships to real users.** There is no
-staging environment. Never push directly to `main` — it is protected, requires a green CI run, and
-requires a PR.
+<https://movie-recommender-t547.onrender.com/>, and the **Deploy to Azure** job in
+`.github/workflows/ci.yml` releases it to Azure Container Apps after every check passes. Vercel
+serves the frontend and `vercel.json` decides which backend `/api/*` reaches. **Merging a PR ships to
+real users.** There is no staging environment. Never push directly to `main` — it is protected,
+requires a green CI run, and requires a PR. Azure setup, rollback and rebuild: `docs/DEPLOY.md`.
 
 **The project is mid-rebuild.** The scoring model's weights were hand-tuned by trial and error with
 no way to measure whether any change helped. The work in progress replaces that with a measured,
@@ -128,8 +130,10 @@ generation mattered more than ranking.
 | 2 | ✅ shipped | Evaluation harness — found generation, not ranking, was the bottleneck |
 | 5 | ✅ shipped | Collaborative filtering: candidate ceiling 10.4% → 95.7% (offline only) |
 | 4 | ✅ shipped | Server-side pipeline: 60s → 6.7s cold, 18ms warm |
-| 3 | 🚧 in progress | TF-IDF content model + quality signals, replacing hand-tuned weights |
-| 6 | planned | Frontend redesign, responsive, accessibility |
+| 3 | ✅ shipped | TF-IDF content model + quality signals: precision@30 0.0677 → 0.1000 |
+| 6 | ✅ shipped | Frontend on Vercel, responsive, keyboard access, redesign |
+| 7 | ✅ shipped | Test suites in CI; search results ranked by match quality |
+| 8 | 🚧 in progress | Backend in Docker on Azure Container Apps, Terraform, CI evaluation gate and release job |
 
 **Phase 3 also owns two items deferred from Phase 4** — MMR diversity and cosine-decomposition
 explainability. Both needed TF-IDF vectors that didn't exist yet.
@@ -162,7 +166,23 @@ starts processes outside the project root. Always use `path.join(__dirname, ...)
 
 **Render's filesystem is ephemeral and the instance spins down when idle** (free tier). Nothing
 written at runtime survives a restart or deploy. Never assume persistence in server code. The
-in-memory cache starts empty on every cold start — that is expected, not a bug.
+in-memory cache starts empty on every cold start — that is expected, not a bug. Azure Container Apps
+is the same: it scales to zero when idle and every new replica starts empty.
+
+**Required CI checks are matched by job name.** The `main protection` ruleset requires checks by
+their `name:` in `ci.yml`. Renaming a job leaves the old name required, and every PR waits forever
+for a check that never reports. Change a name only together with the ruleset.
+
+**Azure defaults new Container Apps environments to "Express" mode**, which cannot read Key Vault,
+run two revisions side by side, or run jobs. That is why `infra/main.tf` creates the environment with
+`azapi` and names its mode. Do not convert it back to `azurerm_container_app_environment`.
+
+**Rebuilding the Azure environment changes the app's address** (a random domain per environment) and
+the GitHub identities' client ids. Update the repository variables, and `vercel.json` once it points
+at Azure. Steps in `docs/DEPLOY.md`.
+
+**`node --test` runs any file named `*-test.js`, `*.test.js` or `test-*.js`.** A script with such a
+name gets run as a test in CI. That is why the release smoke test is `scripts/smoke-check.js`.
 
 **The cache backend is chosen by `CACHE_DIR`.** Unset → in-memory LRU (production). Set → sharded
 JSON on disk (local dev, corpus build, eval). Production must never need the disk backend.
@@ -184,7 +204,10 @@ Respect the 429 — do not raise concurrency to chase speed.
 npm start                      # Run the server (http://localhost:3001)
 npm run lint                   # ESLint — must report 0 errors
 npm run lint:fix
+npm test                       # node:test suites in test/
+docker compose up              # Run the backend in its container, reading .env
 
+node eval/gate.js              # The CI evaluation gate (needs the frozen corpus in .cache)
 node scripts/fetch-dataset.js  # Download MovieLens (~1 MB)
 node scripts/build-corpus.js   # Fetch TMDB corpus (~19k requests, ~10 min, resumable)
 node scripts/freeze-corpus.js  # Pin corpus TTL + write manifest
@@ -202,8 +225,8 @@ exits 0.
   deliberate tradeoffs. A comment restating the code is noise; one explaining why the 4th middleware
   parameter must exist is not.
 - **CommonJS** (`require`/`module.exports`), not ESM.
-- **No frontend framework, no build step.** Vanilla JS, no bundler. Keep it that way unless the user
-  decides otherwise — a stack migration to Next.js/React has been discussed but *not* decided.
+- **No frontend framework, no build step.** Vanilla JS, no bundler. A migration to Next.js/React was
+  discussed and the user decided against it on 2026-12-24. Keep it vanilla unless they reopen it.
 - **Never build HTML from API strings.** Use `textContent` and `createElement`. TMDB data is
   community-edited; interpolating it into `innerHTML` was a real vulnerability that has been fixed.
   Do not reintroduce it.
@@ -218,19 +241,22 @@ Before opening a PR, every one of these must pass:
 2. `npm run lint` → **0 errors**
 3. `npm start` boots and logs `TMDB API Key loaded: YES`
 4. Smoke test: search → select 3 films → Get Recommendations → results render
-5. **Any new environment variable is set in the Render dashboard *before* merging.** Render does not
-   read your local `.env`. This is the most common way to break the deploy.
-6. If a new build step is added, Render's Build Command is updated first.
+5. **Any new environment variable is set in the Render dashboard *and* in `infra/main.tf` *before*
+   merging** (a secret goes in Key Vault, never in Terraform). Neither reads your local `.env`. This
+   is the most common way to break the deploy.
+6. If a new build step is added, Render's Build Command and the `Dockerfile` are updated first.
 
-After merging: watch the Render deploy, then smoke-test the live URL.
+After merging: watch the Render deploy and the **Deploy to Azure** job, then smoke-test the live URL.
+On Azure, `/api/health` must report the merge commit as `version`.
 
 **Verify against the live site, not assumptions.** Fingerprint the served HTML for markers of the
 change rather than trusting that a deploy landed.
 
 ## Testing
 
-There is no test framework. Verification is done with purpose-built scripts, generally written to a
-scratch directory rather than committed:
+`npm test` runs the committed `node:test` suites in `test/`, and CI runs them on every PR. Beyond
+those, verification is done with purpose-built scripts, generally written to a scratch directory
+rather than committed:
 
 - **Frontend:** drive `public/index.html` in `jsdom` with stubbed TMDB responses and assert on the
   resulting DOM. Lint and `curl` cannot catch a DOM-construction bug.
