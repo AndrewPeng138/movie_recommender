@@ -1,0 +1,29 @@
+# Keeps the build context small and private. Everything not listed here is sent to the Docker
+# daemon on every build, so the 978 MB evaluation corpus alone would add seconds to each one.
+#
+# The Dockerfile copies an explicit allowlist, so this file is not what keeps secrets out of the
+# image. It keeps them from leaving the working directory at all.
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Large or licensed data: the frozen TMDB corpus, MovieLens (no redistribution), recorded results
+.cache
+data/movielens
+data/results-*.json
+
+# Rebuilt inside the image from the lockfile
+node_modules
+
+# Not needed at runtime
+.git
+.github
+test
+eval
+scripts
+docs
+infra
+*.md
+*.stackdump

@@ -107,11 +107,16 @@ function route(handler) {
  * Liveness check plus cache statistics. Useful for confirming the cache is actually being hit
  * (`hits` should climb on repeated identical requests) and for uptime monitoring.
  *
- * @returns {object} `{ status, apiKeyConfigured, cache: { hits, misses, size, hitRate, backend } }`
+ * `version` is the git commit baked into the Docker image, so a deploy can prove which revision is
+ * serving rather than trusting that it landed. It is null outside a Docker build, which also tells
+ * the Azure deployment apart from the Render standby.
+ *
+ * @returns {object} `{ status, version, apiKeyConfigured, cache: { hits, misses, size, hitRate, backend } }`
  */
 app.get('/api/health', (req, res) => {
     res.json({
         status: 'ok',
+        version: process.env.GIT_SHA || null,
         apiKeyConfigured: Boolean(process.env.TMDB_API_KEY),
         cache: cache.stats()
     });
@@ -242,8 +247,19 @@ app.use((err, req, res, _next) => {
     res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
     console.log(`Server running on http://localhost:${PORT}`);
     console.log(`TMDB API Key loaded: ${process.env.TMDB_API_KEY ? 'YES' : 'NO'}`);
     console.log(`Cache backend: ${cache.stats().backend}`);
+});
+
+// Container platforms stop a container by sending SIGTERM, then SIGKILL once a grace period runs out.
+// In a container this process is PID 1, and Linux gives PID 1 no default signal handling, so without
+// this handler SIGTERM is ignored outright. Every stop would then wait out the grace period and end
+// in a SIGKILL that cuts off in-flight requests (a cold /api/recommend takes seconds).
+//
+// close() stops accepting connections and lets in-flight requests finish before the process exits.
+process.on('SIGTERM', () => {
+    console.log('SIGTERM received; finishing in-flight requests');
+    server.close(() => process.exit(0));
 });

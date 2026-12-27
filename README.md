@@ -141,11 +141,21 @@ movie_recommender/
 ├── server.js            # Express server — thin routes + static hosting
 ├── lib/
 │   ├── tmdb.js          # TMDB client: validation, caching, error mapping
-│   └── cache.js         # TTL cache with in-memory and disk backends
+│   ├── cache.js         # TTL cache with in-memory and disk backends
+│   ├── recommend.js     # Server-side recommendation pipeline
+│   └── score.js, …      # TF-IDF scoring model and helpers
 ├── public/
 │   └── index.html       # Entire frontend: markup, CSS, and JS inline
+├── eval/                # Evaluation harness and the CI quality gate (eval/gate.js)
+├── scripts/             # Dataset and corpus builders, and the release smoke check
+├── test/                # node:test suites, run by `npm test`
+├── infra/               # Terraform for the Azure deployment (see docs/DEPLOY.md)
+├── docs/                # Scoring model, frozen corpus, deployment runbook
 ├── .github/workflows/
-│   └── ci.yml           # Lint + boot check on every PR
+│   └── ci.yml           # Checks on every PR; releases main to Azure
+├── Dockerfile           # Container image for the backend
+├── compose.yaml         # Run the image locally: `docker compose up`
+├── vercel.json          # Vercel hosts public/ and forwards /api/* to the backend
 ├── eslint.config.js     # Flat config; separate Node and browser sections
 ├── .env                 # Your API key (gitignored — never commit)
 ├── .env.example         # Template documenting every variable
@@ -172,6 +182,20 @@ dropped.
 `npm run lint` currently reports **five `no-await-in-loop` warnings** and zero errors. Those warnings
 are intentional — they mark the sequential-fetch bottleneck described below and are left visible
 rather than suppressed.
+
+---
+
+## Deployment
+
+Vercel serves the frontend and forwards `/api/*` to the backend. The backend runs in two places from
+the same `main` branch: Render, which builds it with `npm ci`, and Azure Container Apps, which runs
+the Docker image. A merge into `main` releases to Azure only after lint, tests, the evaluation gate,
+the Docker check and the Terraform check pass, and only after the new version passes a smoke test
+with no traffic on it. Setup, rollback and rebuild steps are in [docs/DEPLOY.md](docs/DEPLOY.md).
+
+```bash
+docker compose up    # Run the backend in its container locally, reading .env
+```
 
 ---
 

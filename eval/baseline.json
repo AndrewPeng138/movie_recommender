@@ -1,0 +1,20 @@
+{
+    "note": "Scores the evaluation gate (eval/gate.js) must not fall below. To accept a lower score on purpose, change it here in the same pull request as the code, where review can see it.",
+    "source": "data/results-tfidf-tmdb-all-test-k10qualityWeight0.5backgroundAlpha0-mmr0.9.json",
+    "recordedAt": "2026-08-06",
+    "run": {
+        "model": "tfidf",
+        "generator": "tmdb",
+        "split": "test",
+        "limit": 300,
+        "seed": 42,
+        "mmr": true
+    },
+    "instances": 300,
+    "tmdbRequestsSent": 6,
+    "tmdbRequestsNote": "Lookups the frozen corpus cannot answer because TMDB deleted the film (404 with a real key, checked 2026-12-26). Only successful responses are cached, so these miss on every run: TMDB ids 876, 192040, 206216, 225130 and 253768 (253768 twice). The run is deterministic, so any other count means it read data outside the frozen corpus.",
+    "metrics": {
+        "hitRate@30": 0.75,
+        "precision@30": 0.1
+    }
+}
