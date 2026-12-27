@@ -9,7 +9,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://movie-recommender-t547.onrender.com/api/:path*"
+      "destination": "https://ca-movierec.gentleplant-fe9b34d7.westus3.azurecontainerapps.io/api/:path*"
     }
   ],
 
