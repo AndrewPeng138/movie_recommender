@@ -89,7 +89,8 @@ gate, Docker check, Terraform check. The **Deploy to Azure** job in `.github/wor
 1. builds the image with the commit baked in and pushes `:<full sha>` to GHCR
 2. signs in to Azure as `id-movierec-gh-deploy`, which only a job in `azure-production` can do
 3. pins traffic to the revision serving now, by name
-4. creates a revision named `ca-movierec--sha-<sha7>-<run>-<attempt>` at 0% traffic
+4. creates a revision at 0% traffic, named by Azure (for example `ca-movierec--x7k2p9q`), and checks
+   that it runs this commit's image
 5. runs `scripts/smoke-check.js` against that revision's own address
 6. moves 100% of traffic to it, then runs the smoke test against the public address
 
@@ -108,8 +109,23 @@ command into its run summary. It has this shape:
 az containerapp ingress traffic set -n ca-movierec -g rg-movierec --revision-weight <previous revision>=100
 ```
 
-Measured on 2026-12-27: 19 s until the old revision answered on the public address. To list the
-revisions: `az containerapp revision list -n ca-movierec -g rg-movierec -o table`.
+Measured on 2026-12-27: 19 s until the old revision answered on the public address.
+
+Revision names are random, so look up which commit each one runs by its image tag:
+
+```bash
+az containerapp revision list -n ca-movierec -g rg-movierec \
+  --query "[].{name:name, image:properties.template.containers[0].image, traffic:properties.trafficWeight, active:properties.active}" -o table
+```
+
+**Why the names are random.** The release job once named each revision after its commit. Azure
+remembers the last name used, and `terraform apply` sends it back with any change to the container,
+such as a new environment variable. Azure refuses a reused name, so every such apply failed. Without
+a pinned name, Azure picks a fresh one each time. A revision made by `terraform apply` starts with no
+traffic and reaches visitors at the next release, which copies the latest settings.
+
+Don't run `terraform apply` while a release is running. Both create revisions, and the release
+checks that the newest one runs its own image, so it would fail and roll back.
 
 ## Tearing down and rebuilding
 

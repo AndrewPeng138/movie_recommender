@@ -277,9 +277,12 @@ resource "azurerm_container_app" "app" {
   lifecycle {
     # Terraform owns the app's shape; the deploy job owns which image runs and who gets traffic.
     # Without this, every `terraform apply` would roll the app back to initial_image.
+    #
+    # The version name is not listed because nobody sets one: Azure picks a fresh name for every change.
+    # Terraform sends back whatever name the app remembers, so never pin one by hand (`--revision-suffix`).
+    # The next change to the container would reuse it, and Azure refuses a reused name.
     ignore_changes = [
       template[0].container[0].image,
-      template[0].revision_suffix,
       ingress[0].traffic_weight,
     ]
   }

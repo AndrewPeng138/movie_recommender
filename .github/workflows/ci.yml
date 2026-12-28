@@ -312,13 +312,22 @@ jobs:
           echo "Visitors pinned to ${CURRENT}."
           echo "CURRENT=${CURRENT}" >> "$GITHUB_ENV"
 
-      # The name carries the commit, plus the run number and attempt so a re-run of the same commit
-      # does not collide with the name it used last time. It starts with a letter to be safe.
+      # No name is given, so Azure picks a random one. A name set here would be remembered by the app
+      # and sent back by the next `terraform apply`, which Azure refuses because names can't be reused.
+      # The image check proves the version Azure reports is really this commit's.
+      #
+      # Re-releasing an image that is already live creates nothing new, so the "new" version is the
+      # current one. That is harmless: the smoke test still runs, and Roll back never switches it off.
       - name: Start the new version with no visitors
         run: |
-          SUFFIX="sha-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          echo "REVISION=${APP}--${SUFFIX}" >> "$GITHUB_ENV"
-          az containerapp update -n "$APP" -g "$RG" --image "$IMAGE" --revision-suffix "$SUFFIX" -o none
+          REVISION=$(az containerapp update -n "$APP" -g "$RG" --image "$IMAGE" --query properties.latestRevisionName -o tsv)
+          echo "REVISION=${REVISION}" >> "$GITHUB_ENV"
+          RUNNING=$(az containerapp revision show -n "$APP" -g "$RG" --revision "$REVISION" --query "properties.template.containers[0].image" -o tsv)
+          if [ "$RUNNING" != "$IMAGE" ]; then
+            echo "::error::Azure reports ${REVISION} as the newest version, but it runs ${RUNNING}, not ${IMAGE}."
+            exit 1
+          fi
+          echo "New version: ${REVISION}"
           az containerapp ingress traffic show -n "$APP" -g "$RG" -o table
 
       - name: Smoke test the new version
@@ -345,12 +354,14 @@ jobs:
 
       # Runs only when something above failed after visitors were pinned. Putting visitors back is
       # harmless if they never moved, so it is always done; then the new version is switched off, if
-      # it got as far as existing.
+      # it got as far as existing and is not the one visitors are on.
       - name: Roll back
         if: failure() && env.CURRENT != ''
         run: |
           az containerapp ingress traffic set -n "$APP" -g "$RG" --revision-weight "${CURRENT}=100" -o none
-          if [ -n "$REVISION" ] && az containerapp revision show -n "$APP" -g "$RG" --revision "$REVISION" -o none 2>/dev/null; then
+          if [ -n "$REVISION" ] && [ "$REVISION" != "$CURRENT" ] && az containerapp revision show -n "$APP" -g "$RG" --revision "$REVISION" -o none 2>/dev/null; then
             az containerapp revision deactivate -n "$APP" -g "$RG" --revision "$REVISION" -o none
+            echo "::error::Release failed. Visitors are on ${CURRENT}; ${REVISION} was switched off."
+          else
+            echo "::error::Release failed. Visitors are on ${CURRENT}."
           fi
-          echo "::error::Release failed. Visitors are on ${CURRENT}; ${REVISION:-the new version} was switched off."
