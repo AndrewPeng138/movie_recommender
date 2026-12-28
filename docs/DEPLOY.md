@@ -124,8 +124,13 @@ such as a new environment variable. Azure refuses a reused name, so every such a
 a pinned name, Azure picks a fresh one each time. A revision made by `terraform apply` starts with no
 traffic and reaches visitors at the next release, which copies the latest settings.
 
-Don't run `terraform apply` while a release is running. Both create revisions, and the release
-checks that the newest one runs its own image, so it would fail and roll back.
+Don't run `terraform apply` while a release is running. Both create revisions. The release checks
+that the newest one runs its own image, so it may fail and roll back. Or Terraform, having read the
+app before the release, may send the older image back in a revision of its own. That revision gets
+no visitors, but the next release copies its settings. Run `terraform plan` again after a release.
+
+Re-running a failed release of the same commit is safe. Azure already has that image, so it creates
+nothing new. The release switches the version from the failed run back on and tests it again.
 
 ## Tearing down and rebuilding
 
