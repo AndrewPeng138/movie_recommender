@@ -260,10 +260,16 @@ resource "azurerm_container_app" "app" {
         path      = "/api/health"
       }
 
+      # Azure's defaults (every 10 s, 3 passes in a row) held a woken copy back for about 32 s after
+      # the app was already up in under 2 s, measured on five wake-ups. One pass every 2 s removes that.
+      # Ten failures in a row (20 s) before traffic stops, so one busy moment can't cut off the only copy.
       readiness_probe {
-        transport = "HTTP"
-        port      = 3001
-        path      = "/api/health"
+        transport               = "HTTP"
+        port                    = 3001
+        path                    = "/api/health"
+        interval_seconds        = 2
+        success_count_threshold = 1
+        failure_count_threshold = 10
       }
     }
   }
