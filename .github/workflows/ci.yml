@@ -288,7 +288,7 @@ jobs:
       # rollback can name exactly what to run.
       - name: Build and publish the image
         run: |
-          docker build --build-arg GIT_SHA=broken-on-purpose -t "$IMAGE" .
+          docker build --build-arg GIT_SHA=${{ github.sha }} -t "$IMAGE" .
           docker push "$IMAGE"
 
       - name: Sign in to Azure
