@@ -312,8 +312,9 @@ jobs:
           echo "Visitors pinned to ${CURRENT}."
           echo "CURRENT=${CURRENT}" >> "$GITHUB_ENV"
 
-      # No name is given, so Azure picks a random one. A name set here would be remembered by the app
-      # and sent back by the next `terraform apply`, which Azure refuses because names can't be reused.
+      # No name is given, so Azure numbers it (0000001, 0000002, ...). A name set here would be
+      # remembered by the app and sent back by the next `terraform apply`, which Azure refuses because
+      # names can't be reused.
       # The image check proves the version Azure reports is really this commit's.
       #
       # Re-releasing an image that is already live creates nothing new, so the "new" version is the
