@@ -246,6 +246,19 @@ Before opening a PR, every one of these must pass:
    is the most common way to break the deploy.
 6. If a new build step is added, Render's Build Command and the `Dockerfile` are updated first.
 
+**Before merging, get an independent review of higher-risk changes.** This is a solo project, so no
+one approves pull requests; a fresh agent reviewing the diff stands in for that. Required when a PR
+touches the release job or anything else in `.github/workflows/`, `infra/`, `Dockerfile`,
+`server.js`, the `lib/` code the app runs, the scoring model, or `eval/` (the gate). Not needed for
+docs, comments, or scratch scripts. Three rules:
+
+- **Give the reviewer the code, not the reasoning.** A reviewer told why a change is right tends to
+  agree with it.
+- **A review adds to the checks, it does not replace them.** It reads the code; the tests, the gate
+  and a release rehearsal prove it runs.
+- **Verify each finding before acting on it.** Reviews raise false alarms. Fix what is confirmed,
+  and say which findings were dismissed and why.
+
 After merging: watch the Render deploy and the **Deploy to Azure** job, then smoke-test the live URL.
 On Azure, `/api/health` must report the merge commit as `version`.
 
