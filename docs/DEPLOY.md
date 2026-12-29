@@ -187,5 +187,12 @@ subscription; query Cost Management instead.
   count instead of quietly refetching. Refreshing the corpus means a new baseline (`docs/CORPUS.md`).
 - **Container Apps' filesystem is ephemeral**, like Render's. The in-memory cache starts empty on
   every new replica.
-- **A scaled-to-zero revision takes 16 to 75 s to answer** (six measurements, 2026-12-25 to
-  2026-12-27). The smoke test allows 4 minutes.
+- **A scaled-to-zero revision takes about 15 to 65 s to answer.** The smoke test allows 4 minutes.
+  Measured on 2026-12-29 with Azure's own event times:
+  - Before the readiness check was tuned (Azure's default, every 10 s with 3 passes), every wake
+    waited 32 to 37 s after the app was already up. Five wakes took 47 to 80 s. Checking every
+    2 s with 1 pass cut that wait to 1 to 4 s; ten wakes then took 16 to 64 s.
+  - What remains is Azure's own startup. In 7 of 15 wakes across three apps, Azure took 25 to
+    40 s longer before starting the container. It is not the Key Vault key or the image: a test
+    app with Microsoft's sample image and no key had the same slow wakes (2 of 5). No setting
+    removes it; keeping one copy always running would, at an estimated $4.30 a month.
