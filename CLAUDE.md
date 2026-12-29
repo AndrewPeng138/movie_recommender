@@ -133,7 +133,7 @@ generation mattered more than ranking.
 | 3 | ✅ shipped | TF-IDF content model + quality signals: precision@30 0.0677 → 0.1000 |
 | 6 | ✅ shipped | Frontend on Vercel, responsive, keyboard access, redesign |
 | 7 | ✅ shipped | Test suites in CI; search results ranked by match quality |
-| 8 | 🚧 in progress | Backend in Docker on Azure Container Apps, Terraform, CI evaluation gate and release job |
+| 8 | ✅ shipped | Backend in Docker on Azure Container Apps, Terraform, CI evaluation gate and release job |
 
 **Phase 3 also owns two items deferred from Phase 4** — MMR diversity and cosine-decomposition
 explainability. Both needed TF-IDF vectors that didn't exist yet.
@@ -178,8 +178,8 @@ run two revisions side by side, or run jobs. That is why `infra/main.tf` creates
 `azapi` and names its mode. Do not convert it back to `azurerm_container_app_environment`.
 
 **Rebuilding the Azure environment changes the app's address** (a random domain per environment) and
-the GitHub identities' client ids. Update the repository variables, and `vercel.json` once it points
-at Azure. Steps in `docs/DEPLOY.md`.
+the GitHub identities' client ids. Update the repository variables and `vercel.json`, which sends `/api/*`
+to Azure. Steps in `docs/DEPLOY.md`.
 
 **`node --test` runs any file named `*-test.js`, `*.test.js` or `test-*.js`.** A script with such a
 name gets run as a test in CI. That is why the release smoke test is `scripts/smoke-check.js`.
