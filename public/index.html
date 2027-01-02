@@ -1144,6 +1144,9 @@
                 showStatus(error.message || 'Something went wrong getting recommendations.',
                     { type: 'error', onRetry: () => getRecommendations() });
             } finally {
+                // require-atomic-updates is a false positive: only this function writes the flag while
+                // a request runs, and the guard at the top keeps a second call from starting.
+                // eslint-disable-next-line require-atomic-updates
                 recommending = false;
                 getRecommendationsBtn.disabled = selectedMovies.length < MIN_MOVIES;
                 getRecommendationsBtn.textContent = 'Get recommendations';
