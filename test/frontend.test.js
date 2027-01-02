@@ -296,7 +296,7 @@ test('recommendations render with their explanations', async () => {
     assert.equal(doc.querySelectorAll('#movieGrid .match-breakdown').length, 0,
         'the contribution list belongs in the dialog, not on the ticket');
     // Runtime and genres come from the 9.1 fields on the recommendation itself.
-    assert.match(doc.querySelector('.movie-card .meta').textContent, /^2018, 118 min, Sci-Fi, Drama/);
+    assert.match(doc.querySelector('.movie-card .meta').textContent, /^2018, 1 h 58 min, Sci-Fi, Drama/);
     assert.equal(doc.querySelector('.movie-card .rating').getAttribute('aria-label'),
         'Rated 7.5 out of 10 by TMDB users');
 
@@ -567,4 +567,123 @@ test('a slow request explains the wait, then clears it', async () => {
     assert.equal(region.textContent, '', 'the notice should clear once the answer arrives');
     assert.ok(doc.querySelectorAll('#suggestions .suggestion-item').length > 0);
     window.fetch = stubFetch;
+});
+
+/** Three saved picks, so a fresh page can request recommendations straight away. */
+const threePicks = w => w.localStorage.setItem('movieRecommender.picks.v1',
+    JSON.stringify([1, 2, 3].map(id => ({ id, title: DB[id].title, year: '2016' }))));
+
+test('the page still runs where matchMedia has no addEventListener (Safari before 14)', () => {
+    const errors = [];
+    const page = openPage(errors, w => {
+        w.matchMedia = media => ({ media, matches: true, addListener() {} });
+    });
+    const d = page.window.document;
+    assert.deepEqual(errors, [], 'the colour-mode script must not stop the page');
+    assert.equal(d.documentElement.dataset.mode, 'dark');
+    assert.ok(d.getElementById('room').textContent.length > 0, 'the main script never ran');
+    page.window.close();
+});
+
+test('an abandoned search never shows the wake-up notice or reopens the list', async () => {
+    const errors = [];
+    const page = openPage(errors);
+    const w = page.window, d = w.document;
+    let release;
+    const gate = new Promise(r => { release = r; });
+    w.fetch = (url, init) => gate.then(() => stubFetch(url, init));
+
+    const box = d.getElementById('searchInput');
+    box.value = 'abandoned';
+    box.dispatchEvent(new w.Event('input', { bubbles: true }));
+    await sleep(DEBOUNCE_WAIT);
+    box.value = '';
+    box.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+    await sleep(4200);
+    assert.doesNotMatch(d.getElementById('statusRegion').textContent, /wake up/,
+        'the notice appeared for a search the person cleared');
+    release();
+    await sleep(100);
+    assert.notEqual(d.getElementById('suggestions').style.display, 'block',
+        'the old answer reopened the list under an empty box');
+    assert.deepEqual(errors, []);
+    page.window.close();
+});
+
+test('only one recommendation request runs at a time', async () => {
+    const errors = [];
+    const four = w => w.localStorage.setItem('movieRecommender.picks.v1',
+        JSON.stringify([1, 2, 3, 5].map(id => ({ id, title: DB[id].title, year: '2016' }))));
+    const page = openPage(errors, four);
+    const w = page.window, d = w.document;
+    let release, calls = 0;
+    const gate = new Promise(r => { release = r; });
+    w.fetch = (url, init) => {
+        if (String(url).includes('/recommend')) calls++;
+        return gate.then(() => stubFetch(url, init));
+    };
+
+    const button = d.getElementById('getRecommendations');
+    button.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    // Removing a pick while the request runs used to re-enable the button.
+    d.querySelector('#selectedMovies .remove-btn').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await sleep(50);
+    assert.equal(button.disabled, true, 'changing picks re-enabled the button mid-request');
+    button.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.equal(calls, 1, 'a second request started while the first was in flight');
+
+    release();
+    await sleep(300);
+    assert.equal(button.disabled, false, 'the button should come back once the request ends');
+    assert.deepEqual(errors, []);
+    page.window.close();
+});
+
+test('Tab from the dialog itself stays inside it', async () => {
+    const errors = [];
+    const page = openPage(errors, threePicks);
+    const w = page.window, d = w.document;
+    d.getElementById('getRecommendations').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await sleep(400);
+    d.querySelector('#movieGrid .movie-card h3 .open').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await sleep(300);
+
+    // A click on the dialog's text focuses the dialog container, which is not a Tab stop.
+    const dialog = d.querySelector('.detail-dialog');
+    dialog.focus();
+    for (const shiftKey of [false, true]) {
+        dialog.focus();
+        const e = new w.KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+        d.dispatchEvent(e);
+        assert.equal(e.defaultPrevented, true, `Tab${shiftKey ? ' with Shift' : ''} escaped the dialog`);
+        assert.ok(dialog.contains(d.activeElement), 'focus left the dialog');
+    }
+    assert.deepEqual(errors, []);
+    page.window.close();
+});
+
+test('tickets render from the older response shape, without runtime, genres or contributions', async () => {
+    // The page is live on Vercel before the Azure release finishes, and Render stays on older code,
+    // so it must cope with results that lack the 9.1 fields and with the legacy scorer's shape.
+    const errors = [];
+    const page = openPage(errors, threePicks);
+    const w = page.window, d = w.document;
+    w.fetch = (url, init) => {
+        if (!String(url).includes('/recommend')) return stubFetch(url, init);
+        const results = Array.from({ length: 30 }, (_, i) => ({
+            id: 300 + i, title: `Legacy ${i + 1}`, year: '2000', poster_path: null,
+            vote_average: 6.5, overview: 'Older shape.', matchScore: 80 - i, matchCount: 1,
+            breakdown: { genres: 10, director: 15 }, similarTo: ['Arrival']
+        }));
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ results, meta: {} }) });
+    };
+    d.getElementById('getRecommendations').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await sleep(400);
+
+    assert.equal(d.querySelectorAll('#movieGrid .movie-card').length, 10);
+    // Year, then straight to the rating: no empty runtime or genre slots.
+    assert.match(d.querySelector('.movie-card .meta').textContent, /^2000★/);
+    assert.deepEqual(errors, []);
+    page.window.close();
 });

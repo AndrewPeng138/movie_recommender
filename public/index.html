@@ -29,7 +29,6 @@
                 if (button) button.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
             };
             apply();
-            query.addEventListener('change', apply);
             window.colourMode = {
                 apply,
                 toggle() {
@@ -42,6 +41,10 @@
                     apply();
                 }
             };
+            // Safari before 14 only has addListener. Registered last, so a failure here can't leave
+            // window.colourMode undefined and stop the main script.
+            if (query.addEventListener) query.addEventListener('change', apply);
+            else if (query.addListener) query.addListener(apply);
         })();
     </script>
     <style>
@@ -225,7 +228,8 @@
             font-size: 18px; line-height: 1; cursor: pointer; border-radius: 4px;
         }
         .remove-btn:hover { color: var(--chalk); }
-        .warning { color: var(--red); font-size: 14px; margin-top: 8px; }
+        [data-mode="light"] .remove-btn { color: #46525F; }  /* --mist is 3.98:1 on the chip */
+        .warning { color: #B02C26; font-size: 14px; margin-top: 8px; }  /* --red is 4.44:1 on paper */
         .warning:empty { display: none; }
         [data-mode="dark"] .warning { color: #F08A84; }
 
@@ -291,7 +295,7 @@
         }
         .stub::before { top: -9px; }
         .stub::after { bottom: -9px; }
-        .stub small { font-size: 12px; opacity: .85; }
+        .stub small { font-size: 12px; }
         .rank { font: 500 46px/1 var(--serif); }
         .stub .pct { font-size: 15px; font-weight: 600; margin-top: 10px; }
         .of {
@@ -563,6 +567,12 @@
          * second it would show results for "bat" under "batman". Each response checks its token.
          */
         let latestSearchToken = 0;
+        // Requests the wake-up notice is waiting on. A search the person abandoned or replaced no
+        // longer counts, so it can neither show the notice nor clear one another request needs.
+        const slowPending = new Set();
+        // True while /api/recommend is in flight, so changing picks can't re-enable the button and
+        // start a second request that races the first.
+        let recommending = false;
 
         /** Index of the keyboard-highlighted suggestion; -1 when none is. */
         let activeSuggestion = -1;
@@ -673,14 +683,25 @@
          * @param {string} [message] - What to say while waiting.
          * @returns {Promise<T>}
          */
-        async function withSlowNotice(promise, message = SLOW_MESSAGE) {
-            const timer = setTimeout(() => showStatus(message, { spinner: true, kind: 'slow' }), SLOW_REQUEST_MS);
+        async function withSlowNotice(promise, isCurrent = () => true) {
+            const entry = { isCurrent };
+            slowPending.add(entry);
+            const timer = setTimeout(() => {
+                if (isCurrent()) showStatus(SLOW_MESSAGE, { spinner: true, kind: 'slow' });
+            }, SLOW_REQUEST_MS);
             try {
                 return await promise;
             } finally {
                 clearTimeout(timer);
-                if (statusRegion.dataset.kind === 'slow') clearStatus();
+                slowPending.delete(entry);
+                refreshSlowNotice();
             }
+        }
+
+        /** Clears the wake-up notice once no request that still matters is waiting. */
+        function refreshSlowNotice() {
+            const waiting = [...slowPending].some(entry => entry.isCurrent());
+            if (!waiting && statusRegion.dataset.kind === 'slow') clearStatus();
         }
 
         /**
@@ -769,6 +790,10 @@
             activeSuggestion = -1;
 
             if (query.length < 2) {
+                // Abandon any search in flight: its answer must not reopen the list or keep the
+                // wake-up notice showing for a box that is now empty.
+                latestSearchToken++;
+                refreshSlowNotice();
                 setSuggestionsOpen(false);
                 return;
             }
@@ -827,7 +852,8 @@
 
             try {
                 const data = await withSlowNotice(
-                    fetchJson(`${API_URL}/search?query=${encodeURIComponent(query)}`));
+                    fetchJson(`${API_URL}/search?query=${encodeURIComponent(query)}`),
+                    () => token === latestSearchToken);
 
                 // A newer search was issued while this one was in flight.
                 if (token !== latestSearchToken) return;
@@ -1053,7 +1079,7 @@
             }
 
             roomSpan.textContent = roomMessage();
-            getRecommendationsBtn.disabled = selectedMovies.length < MIN_MOVIES;
+            getRecommendationsBtn.disabled = recommending || selectedMovies.length < MIN_MOVIES;
 
             // Persist here rather than at each call site, so add, remove and restore are all covered.
             savePicks();
@@ -1086,8 +1112,9 @@
 
         /** Requests recommendations for the current picks and renders them. */
         async function getRecommendations() {
-            if (selectedMovies.length < MIN_MOVIES) return;
+            if (recommending || selectedMovies.length < MIN_MOVIES) return;
 
+            recommending = true;
             getRecommendationsBtn.disabled = true;
             getRecommendationsBtn.textContent = 'Finding films…';
             // A cold request takes several seconds while the server fetches candidates from TMDB.
@@ -1117,6 +1144,7 @@
                 showStatus(error.message || 'Something went wrong getting recommendations.',
                     { type: 'error', onRetry: () => getRecommendations() });
             } finally {
+                recommending = false;
                 getRecommendationsBtn.disabled = selectedMovies.length < MIN_MOVIES;
                 getRecommendationsBtn.textContent = 'Get recommendations';
             }
@@ -1222,7 +1250,7 @@
 
             const meta = el('p', 'meta', [
                 movie.year && movie.year !== 'N/A' ? movie.year : null,
-                movie.runtime ? `${movie.runtime} min` : null,
+                movie.runtime ? formatRuntime(movie.runtime) : null,
                 (movie.genres || []).slice(0, 2).join(', ') || null
             ].filter(Boolean).join(', '));
             if (movie.vote_average) {
@@ -1496,7 +1524,10 @@
                 const focusable = [...detailDialog.querySelectorAll('button, a[href], [tabindex]:not([tabindex="-1"])')];
                 const first = focusable[0];
                 const last = focusable[focusable.length - 1];
-                if (e.shiftKey && document.activeElement === first) {
+                if (!focusable.includes(document.activeElement)) {
+                    e.preventDefault();
+                    (e.shiftKey ? last : first).focus();
+                } else if (e.shiftKey && document.activeElement === first) {
                     e.preventDefault();
                     last.focus();
                 } else if (!e.shiftKey && document.activeElement === last) {
