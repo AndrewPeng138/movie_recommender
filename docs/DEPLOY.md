@@ -23,8 +23,8 @@ refuses to run against any other subscription.
 
 1. `az login`, then `bash infra/bootstrap.sh`. It registers the resource providers and creates the
    shared storage account. Safe to re-run.
-2. Upload the frozen corpus to the `corpus` container as `corpus.tar.gz` (see `docs/CORPUS.md`). Its
-   SHA-256 must match `eval/corpus.sha256`.
+2. Upload the frozen corpus to the `corpus` container as `corpus.tar.gz`, with the command in step 7
+   of `docs/CORPUS.md`. Its SHA-256 must match `eval/corpus.sha256`.
 3. Build the app from code, in two steps (the next section).
 4. In the GHCR package settings, under **Manage Actions access**, give this repository **Write**.
    Without it the deploy job cannot push images.
@@ -183,8 +183,10 @@ subscription; query Cost Management instead.
   `environmentMode = "WorkloadProfiles"`. Do not convert it back to `azurerm_container_app_environment`.
 - **Required checks are matched by name.** Renaming a job in `ci.yml` leaves the old name required in
   the `main protection` ruleset, and every PR waits forever for a check that never reports.
-- **The corpus expires on 2027-07-30.** After that the evaluation gate fails on its TMDB request
-  count instead of quietly refetching. Refreshing the corpus means a new baseline (`docs/CORPUS.md`).
+- **The corpus expires on 2027-06-01**, five months after it was fetched, because TMDB's terms
+  forbid keeping their data for more than six. After that the evaluation gate fails on its TMDB
+  request count instead of quietly refetching. Refreshing the corpus means a new baseline and a new
+  archive upload (`docs/CORPUS.md`).
 - **Container Apps' filesystem is ephemeral**, like Render's. The in-memory cache starts empty on
   every new replica.
 - **A scaled-to-zero revision takes about 15 to 65 s to answer.** The smoke test allows 4 minutes.

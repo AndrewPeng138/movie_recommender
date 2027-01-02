@@ -30,13 +30,16 @@ const path = require('path');
 // on exit.
 process.env.CACHE_DIR = process.env.CACHE_DIR || path.join(__dirname, '..', '.cache');
 
-// Freeze corpus entries for a year rather than using the ordinary 24-hour TTL.
+// Freeze corpus entries for five months rather than using the ordinary 24-hour TTL.
 //
 // A corpus needs reproducibility, not freshness: if it silently expired and re-fetched, a baseline
 // recorded earlier would no longer be comparable to a later run, because TMDB's data may have moved
 // underneath it. Comparability is the whole point of a baseline. Refresh deliberately instead — see
 // docs/CORPUS.md.
-process.env.CACHE_TTL_MS = process.env.CACHE_TTL_MS || String(365 * 24 * 60 * 60 * 1000);
+//
+// Five months, not longer, because TMDB's API terms forbid keeping their data for more than six. The
+// month of slack covers the gap between fetching and freezing, and time to schedule the refresh.
+process.env.CACHE_TTL_MS = process.env.CACHE_TTL_MS || String(5 * 30 * 24 * 60 * 60 * 1000);
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 

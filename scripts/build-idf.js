@@ -23,7 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 
-// Read from the frozen corpus. No TTL override needed — entries were frozen for a year.
+// Read from the frozen corpus. No TTL override needed — entries carry the expiry set when frozen.
 process.env.CACHE_DIR = process.env.CACHE_DIR || path.join(__dirname, '..', '.cache');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 

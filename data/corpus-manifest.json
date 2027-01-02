@@ -1,9 +1,9 @@
 {
-  "frozenAt": "2026-07-31T18:42:43.768Z",
-  "expiresAt": "2027-07-31T18:42:43.777Z",
+  "frozenAt": "2027-01-02T09:23:55.246Z",
+  "expiresAt": "2027-06-01T09:23:55.246Z",
   "dataset": "ml-latest-small",
   "cacheDir": ".cache",
-  "entries": 37852,
+  "entries": 48897,
   "moviesWithTmdbId": 9734,
   "moviesRated": 9715,
   "note": "Frozen for evaluation reproducibility. Refresh deliberately and re-record the baseline in the same commit — see docs/CORPUS.md."
