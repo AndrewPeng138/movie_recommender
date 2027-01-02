@@ -1,11 +1,15 @@
 # The evaluation corpus
 
-## Short answer: no, you should *not* routinely update it
+## Short answer: refresh it every five months, and otherwise leave it alone
 
-The corpus is **frozen on purpose**. Entries carry a one-year TTL and a manifest records exactly what
+The corpus is **frozen on purpose**. Entries carry a five-month TTL and a manifest records exactly what
 was built and when.
 
 That is not laziness about freshness — it is the requirement that makes evaluation meaningful.
+
+The one thing that does force a refresh is the calendar: **TMDB's API terms forbid keeping their data
+for more than six months**, so the corpus is rebuilt from TMDB every five months (see
+[Refresh schedule](#refresh-schedule)).
 
 ## Why freezing is the correct default
 
@@ -51,10 +55,11 @@ Four cases, and only these:
    `similar` and `recommendations` lists, roughly doubling the request count. Needed to measure the
    candidate-recall ceiling that gates Phase 5.
 
-4. **The TTL is about to expire** (currently 2027-07-30). Re-run `freeze-corpus.js` to extend it
-   without re-fetching anything.
+4. **The TTL is about to expire.** Rebuild from TMDB and record a new baseline. Do **not** re-run
+   `freeze-corpus.js` on the old data to extend it: that would keep TMDB data past the six months
+   their terms allow.
 
-Notably absent: "it has been a while." Age alone is not a reason.
+Apart from that fixed schedule, "it has been a while" is not a reason.
 
 ## How to refresh, if you must
 
@@ -65,18 +70,71 @@ Notably absent: "it has been a while." Age alone is not a reason.
 Otherwise the recorded baseline silently stops describing the corpus in the repository, and every
 comparison made afterwards is against a number that no longer means anything.
 
-```bash
-# 1. Refresh (resumable; only re-fetches what is missing or expired)
-node scripts/build-corpus.js
+Build into an **empty** directory, never over the old corpus: every entry must come from TMDB again,
+or old data survives the refresh. `CACHE_DIR` points every script at it.
 
-# 2. Re-freeze and regenerate the manifest
+```bash
+export CACHE_DIR=/path/to/new/.cache   # empty; keep the old corpus until the new one is in CI
+
+# 1. Details, keywords and similar/recommendations lists for every MovieLens film
+node scripts/build-corpus.js --candidates
+
+# 2. Details for the candidates those lists and the collaborative-filtering neighbours name.
+#    Most are films MovieLens doesn't have, so step 1 never fetched them. Running the harness with
+#    the real key caches every candidate it looks up. The model doesn't matter (popularity is the
+#    fastest): candidates are fetched before any scoring. hybrid covers the tmdb and cf generators
+#    too. --out keeps these runs out of data/, where they would overwrite recorded results.
+for split in test tune all; do
+    node eval/harness.js --model popularity --generator hybrid --split $split --limit 300 \
+        --seed 42 --out /tmp/fill-$split.json
+done
+
+# 3. Freeze for five months and regenerate the manifest (set its cacheDir back to ".cache")
 node scripts/freeze-corpus.js
 
-# 3. Re-run the baseline against the new corpus
-node eval/harness.js --model legacy
+# 4. Re-measure with a placeholder key, so a miss cannot fetch, using eval/gate.js's settings
+#    (--mmr-lambda is DEFAULTS.mmrLambda in lib/score.js). Run it twice: the numbers must match.
+TMDB_API_KEY=placeholder node eval/harness.js --model tfidf --generator tmdb --split test \
+    --limit 300 --seed 42 --mmr --mmr-lambda 0.9 --out data/results-...-corpusYYYY-MM-DD.json
 
-# 4. Commit the new baseline AND the new manifest together
+# 5. Update eval/baseline.json from step 4 and run node eval/gate.js against the new corpus
+
+# 6. Archive it the way CI unpacks it (a top-level .cache/ directory), then hash it
+tar -czf corpus.tar.gz -C /path/to/new .cache
+sha256sum corpus.tar.gz    # replaces the corpus.tar.gz line in eval/corpus.sha256
+
+# 7. Commit the baseline, the manifest and eval/corpus.sha256 together. Upload the archive to the
+#    corpus container (docs/DEPLOY.md) before merging, or the gate fails its checksum.
 ```
+
+Step 2 exists because a run reads far more than MovieLens films. On the 2027-01-02 corpus, a hybrid
+run on the test split without it asked TMDB for 39,915 lookups (7,383 distinct films). The old
+corpus only passed because earlier harness runs with a real key had filled those in after it was
+frozen: it held 48,066 entries against the 37,852 its manifest recorded.
+
+After step 2, runs still send a few requests: for films TMDB has deleted, which return 404 and are
+never cached. The gate's run sends 6 (5 films). A hybrid run on the test split sends 115, all for 10
+deleted films that collaborative filtering keeps suggesting (TMDB ids 876, 8677, 13905, 14301,
+192040, 202249, 206216, 225130, 253768, 370646; each confirmed 404 on 2027-01-02). No refresh can
+bring that to zero; a gate on the hybrid generator must expect 115.
+
+## Refresh schedule
+
+| Refreshed | Entries | Expires | Refresh due by |
+|---|---|---|---|
+| 2026-07-31 | 37,852 at freeze (48,066 later) | 2027-07-31 (one-year TTL, past TMDB's limit) | replaced early |
+| **2027-01-02** | **48,897** | **2027-06-01** | **2027-06-01** |
+
+The expiry is five months (150 days) from freezing. After it, the gate fails on its TMDB request
+count rather than refetching quietly. Rebuild a few days before it, so the new archive is uploaded
+and its baseline merged in time.
+
+Baselines measured on different corpora are not comparable. On the 2027-01-02 rebuild, the same code
+and settings scored hitRate@30 0.7067 ± 0.0516 (was 0.75 ± 0.0491) and precision@30 0.093 ± 0.0118
+(was 0.100 ± 0.0128): 13 fewer of 300 users found a film they liked, and 0.2 fewer liked films per
+screen of 30. Both differences are inside the intervals. The likely cause is that TMDB's
+similar/recommendations lists changed: the held-out film reached the candidate pool for 75.0% of
+users, against 79.7% before.
 
 ## Cost
 
@@ -89,14 +147,19 @@ node eval/harness.js --model legacy
 Measured on the actual build: 9,715 films in **9m 48s**, 12 concurrent requests, zero rate-limit
 retries. TMDB's soft ceiling is around 40 requests/second; `lib/tmdb.js` stays well under it.
 
+The 2027-01-02 refresh, measured: step 1 with `--candidates` sent 38,632 requests in **17m 18s**;
+step 2 sent 7,488 (test, 6m 31s), 2,106 (tune, 3m 24s) and 1,182 (all, 2m 26s). Zero rate-limit
+retries.
+
 Builds are **resumable** — everything is written through the disk cache, so an interrupted run picks
 up where it left off. It is always safe to re-run.
 
 ## Known gaps
 
-**113 of 9,715 films failed** with a 404 — MovieLens entries pointing at TMDB ids that have since
-been deleted or merged. That is expected and handled: those films are simply excluded from evaluation.
-It is about 1.2% of the corpus and does not bias results in any direction worth correcting for.
+**113 of 9,715 films failed** (114 at the 2027-01-02 refresh) with a 404 — MovieLens entries pointing
+at TMDB ids that have since been deleted or merged. That is expected and handled: those films are
+simply excluded from evaluation. It is about 1.2% of the corpus and does not bias results in any
+direction worth correcting for.
 
 **The data is gitignored.** MovieLens is licensed for research and personal use and may not be
 redistributed, and the corpus is far too large to commit. Anyone cloning the repo runs
