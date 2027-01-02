@@ -3,959 +3,530 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Movie Recommender</title>
+    <title>Second Feature</title>
+    <meta name="description" content="Pick a few films you love and get thirty more like them, each with the reason it was chosen.">
+    <script>
+        /*
+         * Colour mode, chosen before first paint so the page never flashes the wrong palette.
+         *
+         * Follows the device (light: Paper, dark: Night) until the person uses the toggle; their
+         * choice is remembered. It lives in <head> rather than the main script for the flash reason
+         * alone; the toggle button itself is wired up in the main script.
+         */
+        (function () {
+            const root = document.documentElement;
+            const query = window.matchMedia('(prefers-color-scheme: dark)');
+            let chosen = null;
+            try {
+                chosen = localStorage.getItem('movieRecommender.mode.v1');
+            } catch {
+                // Storage blocked: follow the device.
+            }
+            const apply = () => {
+                const dark = chosen ? chosen === 'dark' : query.matches;
+                root.dataset.mode = dark ? 'dark' : 'light';
+                const button = document.getElementById('modeToggle');
+                if (button) button.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+            };
+            apply();
+            window.colourMode = {
+                apply,
+                toggle() {
+                    chosen = root.dataset.mode === 'dark' ? 'light' : 'dark';
+                    try {
+                        localStorage.setItem('movieRecommender.mode.v1', chosen);
+                    } catch {
+                        // Still switches; it just won't be remembered.
+                    }
+                    apply();
+                }
+            };
+            // Safari before 14 only has addListener. Registered last, so a failure here can't leave
+            // window.colourMode undefined and stop the main script.
+            if (query.addEventListener) query.addEventListener('change', apply);
+            else if (query.addListener) query.addListener(apply);
+        })();
+    </script>
     <style>
-        /* ===========================================================================================
-           DESIGN TOKENS
+        /*
+         * Self-hosted so the page makes no request to Google at runtime. Latin subsets of the
+         * variable fonts; licences are in /fonts.
+         */
+        @font-face {
+            font-family: 'Bodoni Moda';
+            font-style: normal;
+            font-weight: 400 800;
+            font-display: swap;
+            src: url('/fonts/bodoni-moda-latin.woff2') format('woff2');
+        }
+        @font-face {
+            font-family: 'Bodoni Moda';
+            font-style: italic;
+            font-weight: 400 700;
+            font-display: swap;
+            src: url('/fonts/bodoni-moda-italic-latin.woff2') format('woff2');
+        }
+        @font-face {
+            font-family: 'Instrument Sans';
+            font-style: normal;
+            font-weight: 400 700;
+            font-display: swap;
+            src: url('/fonts/instrument-sans-latin.woff2') format('woff2');
+        }
 
-           Direction: a darkened screening room. The previous design put poster artwork inside a white
-           card on a purple gradient, which fought the very thing the page exists to show. Inverting it
-           — dark blue-biased ground, one warm projection-amber accent — leaves the posters as the only
-           saturated colour on screen.
-
-           Everything is expressed as custom properties so the light-mode override below only has to
-           restate the palette, not re-style any component.
-           =========================================================================================== */
-
+        /*
+         * Each recommendation is a cinema ticket: the film on the main part, its place in the list
+         * and its match on the red stub. "Because you liked" carries the reason on the ticket; the full
+         * reasoning, cast and crew open from it.
+         *
+         * Paper (light) is the default; Night (dark) swaps the same variables.
+         */
         :root {
-            --ground:      #0B0F14;   /* auditorium dark; blue-biased, not neutral grey */
-            --surface:     #141A22;   /* cards, dropdown */
-            --surface-2:   #1B242F;   /* raised elements, chips */
-            --line:        #232D3A;
-            --line-soft:   #1A2029;
-
-            --ink:         #E8EDF2;
-            --ink-2:       #B4C2CF;
-            --muted:       #8494A4;
-
-            --accent:      #EFA845;   /* projection amber — the lamp */
-            --accent-soft: #3A2B14;
-            --accent-ink:  #1A1206;
-
-            --danger:      #FF8A80;
-            --danger-soft: #3A1714;
-
-            --radius:      10px;
-            --radius-sm:   6px;
-
-            --shadow:      0 1px 2px rgba(0,0,0,.5), 0 12px 32px -12px rgba(0,0,0,.7);
-            --shadow-lift: 0 2px 6px rgba(0,0,0,.55), 0 24px 48px -16px rgba(0,0,0,.85);
-
-            /* No webfonts: there is no build step, and a CDN link would add a dependency and a
-               silent-fallback risk. These are deliberately chosen system stacks.
-               Display = condensed, which is film-poster convention. Mono = every numeral, because
-               this is fundamentally a scoring tool and digits are data. */
-            --display: 'Bahnschrift SemiCondensed', 'Franklin Gothic Medium', 'Arial Narrow',
-                       'Helvetica Neue Condensed', 'Roboto Condensed', sans-serif;
-            --body:    'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system,
-                       'Helvetica Neue', Arial, sans-serif;
-            --mono:    ui-monospace, 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', monospace;
-
+            --ground: #E7EBEE;
+            --ground-2: #D6DDE3;
+            --chalk: #18222E;      /* text on the ground */
+            --mist: #5D6B79;       /* quiet text on the ground */
+            --stock: #FFFFFF;      /* ticket stock */
+            --ink: #18222E;        /* text on a ticket */
+            --soft: #5D6B79;
+            --rule: #DCE1E5;
+            --desc: #3A4552;
+            --red: #C8322B;        /* the stub */
+            --stub-ink: #FFFFFF;
+            --star: #B7791F;
+            --focus: #18222E;
+            --backdrop: rgba(24, 34, 46, .55);
+            --shadow: 0 1px 0 #D0D7DD, 0 12px 22px -16px rgba(24, 34, 46, .35);
+            --serif: 'Bodoni Moda', Didot, 'Bodoni 72', serif;
+            --sans: 'Instrument Sans', system-ui, sans-serif;
+            color-scheme: light;
+        }
+        [data-mode="dark"] {
+            --ground: #18222E;
+            --ground-2: #223040;
+            --chalk: #EEF1F4;
+            --mist: #9AA8B6;
+            --stock: #E7EBEE;
+            --ink: #18222E;
+            --soft: #52606D;
+            --rule: #CBD2D8;
+            --desc: #35424F;
+            --focus: #6ED3C3;
+            --backdrop: rgba(10, 14, 20, .8);
+            --shadow: 0 14px 24px -18px rgba(0, 0, 0, .8);
             color-scheme: dark;
         }
 
-        /* Light mode: the same room with the lights up. Warm off-white rather than pure #FFF — a
-           white panel behind poster artwork reads as a clinical form, which is exactly the look this
-           redesign is replacing. The cream is slight on purpose; enough to take the glare off, not
-           enough to look tinted. Ink stays near-black, so contrast is unaffected. */
-        @media (prefers-color-scheme: light) {
-            :root {
-                --ground:      #E6E2DA;
-                --surface:     #FBF8F3;
-                --surface-2:   #F2EDE4;
-                --line:        #D5CEC2;
-                --line-soft:   #E5DFD4;
-
-                --ink:         #14110D;
-                --ink-2:       #3F3A33;
-                --muted:       #6B645B;
-
-                --accent:      #9A5A0C;   /* darkened so it passes contrast on a light ground */
-                --accent-soft: #F6E7CE;
-                --accent-ink:  #FFFFFF;
-
-                --danger:      #A4231A;
-                --danger-soft: #FDECEA;
-
-                --shadow:      0 1px 2px rgba(12,18,24,.06), 0 8px 24px -10px rgba(12,18,24,.18);
-                --shadow-lift: 0 2px 4px rgba(12,18,24,.08), 0 18px 40px -14px rgba(12,18,24,.28);
-
-                color-scheme: light;
-            }
-        }
-
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-
+        * { box-sizing: border-box; margin: 0; }
         body {
-            font-family: var(--body);
             background: var(--ground);
-            color: var(--ink);
-            min-height: 100vh;
-            padding: 0;
-            -webkit-font-smoothing: antialiased;
-        }
-
-        .container {
-            max-width: 1240px;
-            margin: 0 auto;
-            padding: 32px 28px 64px;
-            background: none;      /* the white card is gone; the ground is the design */
-            border-radius: 0;
-            box-shadow: none;
-        }
-
-        /* ===========================================================================================
-           HEADER
-           =========================================================================================== */
-
-        h1 {
-            font-family: var(--display);
-            text-transform: uppercase;
-            letter-spacing: .06em;
-            font-size: 2em;
-            font-weight: 600;
-            color: var(--ink);
-            text-align: left;
-            margin-bottom: 4px;
-        }
-
-        .subtitle {
-            color: var(--muted);
-            text-align: left;
-            font-size: .95em;
-            margin-bottom: 28px;
-        }
-
-        h2 {
-            font-family: var(--display);
-            text-transform: uppercase;
-            letter-spacing: .08em;
-            font-size: 1.05em;
-            font-weight: 600;
-            color: var(--muted);
-            margin-bottom: 14px;
-        }
-
-        /* ===========================================================================================
-           SEARCH
-           =========================================================================================== */
-
-        .search-section { margin-bottom: 28px; }
-        .search-box { position: relative; }
-
-        input[type="text"] {
-            width: 100%;
-            padding: 14px 16px;
-            font-size: 16px;
-            font-family: var(--body);
-            color: var(--ink);
-            background: var(--surface);
-            border: 1px solid var(--line);
-            border-radius: var(--radius);
-            transition: border-color .2s;
-        }
-
-        input[type="text"]::placeholder { color: var(--muted); }
-
-        input[type="text"]:focus {
-            outline: none;
-            border-color: var(--accent);
-        }
-
-        .suggestions {
-            position: absolute;
-            top: calc(100% + 6px);
-            left: 0;
-            right: 0;
-            background: var(--surface);
-            border: 1px solid var(--line);
-            border-radius: var(--radius);
-            max-height: 420px;
-            overflow-y: auto;
-            z-index: 1000;
-            display: none;
-            box-shadow: var(--shadow);
-        }
-
-        .suggestion-item {
-            padding: 10px 12px;
-            cursor: pointer;
-            border-bottom: 1px solid var(--line-soft);
-            display: flex;
-            gap: 12px;
-            align-items: center;
-            transition: background .15s;
-        }
-
-        .suggestion-item:last-child { border-bottom: none; }
-        .suggestion-item:hover { background: var(--surface-2); }
-
-        .suggestion-poster {
-            width: 58px;
-            aspect-ratio: 2 / 3;
-            height: auto;
-            object-fit: cover;
-            border-radius: 4px;
-            flex-shrink: 0;
-            background: var(--surface-2);
-        }
-
-        .suggestion-content { flex: 1; min-width: 0; }
-        .suggestion-title { font-weight: 600; color: var(--ink); }
-
-        .suggestion-meta {
-            font-family: var(--mono);
-            font-size: .78em;
-            color: var(--muted);
-            margin-top: 3px;
-        }
-
-        .loading {
-            text-align: center;
-            padding: 16px;
-            color: var(--muted);
-        }
-
-        /* ===========================================================================================
-           SELECTED PICKS — a filmstrip rather than form chips
-           =========================================================================================== */
-
-        .selected-movies { margin-bottom: 28px; }
-
-        .movie-chips {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-        }
-
-        .movie-chip {
-            background: var(--surface-2);
-            border: 1px solid var(--line);
-            color: var(--ink);
-            padding: 6px 8px 6px 6px;
-            border-radius: var(--radius-sm);
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            font-size: .9em;
-            animation: slideIn .25s ease;
-        }
-
-        .movie-chip-poster {
-            width: 38px;
-            aspect-ratio: 2 / 3;
-            height: auto;
-            object-fit: cover;
-            border-radius: 3px;
-        }
-
-        .movie-chip-content { display: flex; align-items: center; gap: 9px; }
-
-        @keyframes slideIn {
-            from { opacity: 0; transform: translateY(-6px); }
-            to   { opacity: 1; transform: none; }
-        }
-
-        .remove-btn {
-            background: none;
-            border: none;
-            color: var(--muted);
-            width: 22px;
-            height: 22px;
-            border-radius: 50%;
-            cursor: pointer;
-            font-size: 15px;
-            line-height: 1;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: background .15s, color .15s;
-        }
-
-        .remove-btn:hover {
-            background: var(--danger-soft);
-            color: var(--danger);
-        }
-
-        .warning {
-            color: var(--muted);
-            margin-top: 10px;
-            font-size: .88em;
-        }
-
-        /* ===========================================================================================
-           PRIMARY ACTION
-           =========================================================================================== */
-
-        .get-recommendations {
-            background: var(--accent);
-            color: var(--accent-ink);
-            border: none;
-            padding: 13px 32px;
-            font-family: var(--display);
-            text-transform: uppercase;
-            letter-spacing: .08em;
-            font-weight: 600;
-            font-size: 1em;
-            border-radius: var(--radius);
-            cursor: pointer;
-            transition: transform .15s, filter .15s;
-            display: block;
-            margin: 0 auto;
-        }
-
-        .get-recommendations:hover:not(:disabled) {
-            transform: translateY(-1px);
-            filter: brightness(1.08);
-        }
-
-        .get-recommendations:disabled { opacity: .35; cursor: not-allowed; }
-
-        /* ===========================================================================================
-           RESULTS
-           =========================================================================================== */
-
-        .recommendations { margin-top: 44px; }
-
-        .recommendations h2 {
-            text-align: left;
-            padding-bottom: 12px;
-            border-bottom: 1px solid var(--line-soft);
-            margin-bottom: 20px;
-            font-size: 1.3em;
-            color: var(--ink);
-        }
-
-        /* 240px rather than the previous 280px: with posters no longer cropped they are ~30% taller,
-           so narrower columns keep more results on screen at once. */
-        .movie-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-            gap: 22px 18px;
-        }
-
-        .movie-card {
-            background: none;
-            border-radius: var(--radius);
-            padding: 0;
-            overflow: visible;
-            animation: fadeIn .4s ease;
-        }
-
-        .movie-poster {
-            width: 100%;
-            /* TMDB posters are 2:3, so matching that ratio means object-fit has nothing to crop at
-               any column width. Replaced a fixed height that only matched at ~267px wide. */
-            aspect-ratio: 2 / 3;
-            height: auto;
-            object-fit: cover;
-            display: block;
-            border-radius: var(--radius-sm);
-            background: var(--surface-2);
-            box-shadow: var(--shadow);
-            transition: transform .2s, box-shadow .2s;
-        }
-
-        .movie-card:hover { transform: none; box-shadow: none; }
-
-        .movie-card:hover .movie-poster {
-            transform: translateY(-3px);
-            box-shadow: var(--shadow-lift);
-        }
-
-        .movie-card-content { padding: 12px 2px 0; }
-
-        @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(8px); }
-            to   { opacity: 1; transform: none; }
-        }
-
-        .movie-card h3 {
-            font-family: var(--display);
-            text-transform: uppercase;
-            letter-spacing: .015em;
-            line-height: 1.15;
-            color: var(--ink);
-            margin-bottom: 6px;
-            font-size: 1.1em;
-            text-wrap: balance;
-        }
-
-        .movie-meta {
-            font-family: var(--mono);
-            color: var(--muted);
-            font-size: .76em;
-            margin-bottom: 5px;
-        }
-
-        /* The synopsis is supporting detail, not the point — the match explanation below is. */
-        .movie-meta:nth-of-type(3) {
-            font-family: var(--body);
-            font-size: .82em;
-            color: var(--ink-2);
-            display: -webkit-box;
-            -webkit-line-clamp: 2;
-            -webkit-box-orient: vertical;
-            overflow: hidden;
-            margin: 8px 0;
-        }
-
-        /* ===========================================================================================
-           MATCH SCORE AND EXPLANATION
-
-           The app's differentiator is saying WHY a film was recommended, so this is styled as
-           readable evidence rather than a coloured badge.
-           =========================================================================================== */
-
-        .match-score {
-            background: none;
-            color: var(--accent);
-            padding: 0;
-            border-radius: 0;
-            font-family: var(--mono);
-            font-variant-numeric: tabular-nums;
-            font-weight: 600;
-            font-size: 1em;
-            display: block;
-            margin-top: 10px;
-            padding-top: 10px;
-            border-top: 1px solid var(--line-soft);
-        }
-
-        .match-multi {
-            font-size: .8em;
-            margin-top: 5px;
-            font-weight: 600;
-            color: var(--accent);
-            background: var(--accent-soft);
-            padding: 2px 7px;
-            border-radius: var(--radius-sm);
-            display: inline-block;
-        }
-
-        .match-similar {
-            font-family: var(--body);
-            font-size: .78em;
-            margin-top: 6px;
-            font-weight: normal;
-            color: var(--muted);
-        }
-
-        /* Grouped match explanation: one row per feature type, category named once on the left.
-           Replaces a flat run of emoji-prefixed values, which repeated a glyph per item and never
-           actually said what the category was. */
-        .match-breakdown {
-            font-family: var(--body);
-            font-size: .78em;
-            margin-top: 8px;
-            font-weight: normal;
-            color: var(--ink-2);
-            display: grid;
-            gap: 3px;
-        }
-
-        .match-row {
-            display: grid;
-            /* Fixed label column so the values line up down the card. */
-            grid-template-columns: 62px 1fr;
-            gap: 8px;
-            align-items: baseline;
-        }
-
-        .match-label {
-            font-family: var(--display);
-            text-transform: uppercase;
-            letter-spacing: .07em;
-            font-size: .88em;
-            color: var(--muted);
-            font-weight: 600;
-        }
-
-        .match-values {
-            color: var(--ink-2);
-            line-height: 1.45;
-            overflow-wrap: anywhere;
-        }
-
-        .score-line {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .score-pct { flex-shrink: 0; }
-
-        .score-meter {
-            display: flex;
-            gap: 2px;
-            flex: 1;
-            height: 10px;
-            align-items: stretch;
-            min-width: 0;
-        }
-
-        .score-meter i {
-            flex: 1;
-            background: var(--line);
-            border-radius: 1px;
-        }
-
-        .score-meter i.on { background: var(--accent); }
-
-        .match-dots { display: inline-flex; gap: 3px; margin-right: 4px; }
-
-        .match-dots i {
-            width: 5px;
-            height: 5px;
-            border-radius: 50%;
-            background: var(--line);
-            display: block;
-        }
-
-        .match-dots i.on { background: var(--accent); }
-
-        /* ===========================================================================================
-           DETAIL DIALOG
-
-           Weighted toward information, not artwork. Streaming services give ~85% of the panel to a
-           large still and squeeze the actual details into a strip; here the backdrop is a 180px
-           banner and everything below it is content — synopsis, why it matched, cast and crew.
-           =========================================================================================== */
-
-        .detail-overlay {
-            position: fixed;
-            inset: 0;
-            background: rgba(0, 0, 0, .72);
-            backdrop-filter: blur(3px);
-            z-index: 2000;
-            display: flex;
-            align-items: flex-start;
-            justify-content: center;
-            padding: 28px 20px;
-            overflow-y: auto;
-        }
-
-        .detail-overlay[hidden] { display: none; }
-
-        .detail-dialog {
-            position: relative;
-            width: min(860px, 100%);
-            background: var(--surface);
-            border: 1px solid var(--line);
-            border-radius: var(--radius);
-            box-shadow: var(--shadow-lift);
-            overflow: hidden;
-            animation: dialogIn .18s ease;
-        }
-
-        @keyframes dialogIn {
-            from { opacity: 0; transform: translateY(10px); }
-            to   { opacity: 1; transform: none; }
-        }
-
-        .detail-banner {
-            /* Explicit width plus a fixed height, NOT `aspect-ratio` with a max-height: under that
-               combination the browser derives the width from the clamped height, so the banner
-               stopped short of the dialog edge and left a white gutter.
-
-               400px against the 860px dialog is roughly 2.1:1 — cropped from the 16:9 source, but
-               wide-format rather than the letterbox strip a shorter banner produced, and still
-               under a third of a typical panel so the details stay the bulk of it. */
-            width: 100%;
-            height: 400px;
-            max-height: 42vh;
-            background-size: cover;
-            background-position: center 30%;
-            background-color: var(--surface-2);
-            display: flex;
-            align-items: flex-end;
-            padding: 22px 26px;
-            position: relative;
-        }
-
-        /* Scrim so the title stays readable over any artwork, however bright. */
-        .detail-banner::after {
-            content: '';
-            position: absolute;
-            inset: 0;
-            background: linear-gradient(to top, rgba(0,0,0,.92) 0%, rgba(0,0,0,.45) 55%, rgba(0,0,0,.15) 100%);
-        }
-
-        .detail-banner-text { position: relative; z-index: 1; }
-
-        .detail-title {
-            font-family: var(--display);
-            text-transform: uppercase;
-            letter-spacing: .03em;
-            font-size: 1.7em;
-            font-weight: 600;
-            color: #fff;
-            margin: 0 0 4px;
-            text-align: left;
-            text-wrap: balance;
-        }
-
-        .detail-meta {
-            font-family: var(--mono);
-            font-size: .78em;
-            color: rgba(255,255,255,.86);
-            margin: 0;
-        }
-
-        .detail-close {
-            position: absolute;
-            top: 10px;
-            right: 12px;
-            z-index: 3;
-            background: rgba(0,0,0,.55);
-            border: 1px solid rgba(255,255,255,.25);
-            color: #fff;
-            width: 34px;
-            height: 34px;
-            border-radius: 50%;
-            font-size: 20px;
-            line-height: 1;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-
-        .detail-close:hover { background: rgba(0,0,0,.8); }
-
-        /* Touch input needs a 44px target — the platform minimum on both iOS and Android, and 34px
-           is a genuine miss on a phone rather than a cosmetic one. Keyed on pointer type, not width:
-           a tablet in landscape is wider than any breakpoint here and still finger-driven. */
-        @media (pointer: coarse) {
-            .detail-close { width: 44px; height: 44px; font-size: 24px; }
-        }
-
-        .detail-body { padding: 26px 30px 30px; }
-
-        .detail-loading {
-            color: var(--muted);
-            padding: 12px 0;
-        }
-
-        .detail-synopsis {
-            color: var(--ink-2);
-            line-height: 1.6;
-            margin-bottom: 22px;
-            font-size: .95em;
-        }
-
-        .detail-section { margin-bottom: 20px; }
-        .detail-section:last-child { margin-bottom: 0; }
-
-        .detail-section h3 {
-            font-family: var(--display);
-            text-transform: uppercase;
-            letter-spacing: .08em;
-            font-size: .82em;
-            color: var(--accent);
-            margin-bottom: 10px;
-            padding-bottom: 6px;
-            border-bottom: 1px solid var(--line-soft);
-        }
-
-        .detail-row {
-            display: grid;
-            grid-template-columns: 130px 1fr;
-            gap: 12px;
-            padding: 4px 0;
-            font-size: .9em;
-            align-items: baseline;
-        }
-
-        .detail-label {
-            color: var(--muted);
-            font-weight: 600;
-        }
-
-        .detail-value { color: var(--ink-2); line-height: 1.5; }
-
-        @media (max-width: 560px) {
-            .detail-overlay { padding: 0; }
-            .detail-dialog { border-radius: 0; min-height: 100vh; width: 100%; }
-            .detail-banner { height: 210px; max-height: 30vh; padding: 16px; }
-            .detail-title { font-size: 1.3em; }
-            .detail-body { padding: 16px; }
-            .detail-row { grid-template-columns: 92px 1fr; gap: 8px; font-size: .85em; }
-        }
-
-        /* Whole card opens the detail dialog. */
-        .movie-card { cursor: pointer; }
-
-        .movie-card:focus-visible {
-            outline: 3px solid var(--accent);
-            outline-offset: 4px;
-            border-radius: var(--radius-sm);
-        }
-
-        .empty-state {
-            text-align: center;
-            color: var(--muted);
-            padding: 48px;
-            font-size: 1.05em;
-            grid-column: 1 / -1;
-        }
-
-        /* ===========================================================================================
-           STATUS AND ERRORS
-           =========================================================================================== */
-
-        .status-banner {
-            margin: 16px 0;
-            padding: 12px 14px;
-            border-radius: var(--radius-sm);
-            font-size: .92em;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            border: 1px solid var(--line);
-            background: var(--surface);
-            color: var(--ink-2);
-        }
-
-        .status-banner.error {
-            background: var(--danger-soft);
-            color: var(--danger);
-            border-color: var(--danger);
-        }
-
-        .status-banner.info {
-            background: var(--surface);
-            color: var(--ink-2);
-        }
-
-        .status-banner button {
-            margin-left: auto;
-            background: none;
-            border: 1px solid currentColor;
-            color: inherit;
-            border-radius: var(--radius-sm);
-            padding: 4px 10px;
-            cursor: pointer;
-            font-size: .9em;
-            font-family: var(--body);
-        }
-
-        .spinner {
-            width: 15px;
-            height: 15px;
-            border: 2px solid currentColor;
-            border-top-color: transparent;
-            border-radius: 50%;
-            animation: spin .7s linear infinite;
-            flex-shrink: 0;
-        }
-
-        @keyframes spin { to { transform: rotate(360deg); } }
-
-        /* ===========================================================================================
-           ACCESSIBILITY  (carried forward from 6.1 — behaviour unchanged, colours re-themed)
-           =========================================================================================== */
-
-        .suggestion-item.active {
-            background: var(--surface-2);
-            outline: 2px solid var(--accent);
-            outline-offset: -2px;
-        }
-
-        button:focus-visible,
-        input:focus-visible,
-        .suggestion-item:focus-visible {
-            outline: 3px solid var(--accent);
-            outline-offset: 2px;
-        }
+            color: var(--chalk);
+            font: 400 16px/1.55 var(--sans);
+            overflow-x: hidden;
+        }
+        img { display: block; }
+        button { font: inherit; }
+        :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 
         .sr-only {
-            position: absolute;
-            width: 1px;
-            height: 1px;
-            padding: 0;
-            margin: -1px;
-            overflow: hidden;
-            clip: rect(0, 0, 0, 0);
-            white-space: nowrap;
-            border: 0;
+            position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+            overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
         }
 
-        /* ===========================================================================================
-           RESPONSIVE
-           =========================================================================================== */
+        .wrap { max-width: 1180px; margin: 0 auto; padding: 36px 28px 64px; }
 
-        @media (max-width: 900px) {
-            .container { padding: 24px 18px 48px; }
-            h1 { font-size: 1.7em; }
-            .movie-grid {
-                grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-                gap: 18px 14px;
-            }
+        /* --- Header ------------------------------------------------------------------------- */
+        .top { display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }
+        .brand { display: flex; align-items: center; gap: 12px; }
+        .brand h1 { font: 600 30px/1 var(--serif); letter-spacing: -.005em; }
+        /* A small admission ticket drawn in CSS: the one mark on the page. */
+        .mark {
+            width: 34px; height: 22px; background: var(--red); border-radius: 3px; position: relative; flex: none;
+            -webkit-mask: radial-gradient(circle at 0 50%, #0000 5px, #000 5.5px) left / 51% 100% no-repeat,
+                          radial-gradient(circle at 100% 50%, #0000 5px, #000 5.5px) right / 51% 100% no-repeat;
+                    mask: radial-gradient(circle at 0 50%, #0000 5px, #000 5.5px) left / 51% 100% no-repeat,
+                          radial-gradient(circle at 100% 50%, #0000 5px, #000 5.5px) right / 51% 100% no-repeat;
+        }
+        .mark::after {
+            content: ''; position: absolute; top: 4px; bottom: 4px; left: 22px;
+            border-left: 1.5px dashed var(--ground);
+        }
+        .lede { color: var(--mist); font-size: 17px; max-width: 66ch; margin-top: 14px; text-wrap: pretty; }
+
+        .tools { flex: 1 1 320px; max-width: 520px; display: flex; align-items: center; gap: 10px; }
+        .search-box { flex: 1; position: relative; }
+        .search-box svg {
+            position: absolute; left: 16px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px;
+            stroke: var(--soft); fill: none; stroke-width: 2; pointer-events: none;
+        }
+        .search-box input {
+            width: 100%; font: inherit; color: var(--ink); background: var(--stock);
+            border: 1px solid var(--rule); border-radius: 999px; padding: 12px 18px 12px 44px;
+        }
+        .search-box input::placeholder { color: var(--soft); }
+
+        /* The toggle shows where it will take you: a moon in light mode, a sun in dark mode. */
+        .mode {
+            flex: none; width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--rule);
+            background: var(--stock); color: var(--ink); display: grid; place-items: center; cursor: pointer;
+        }
+        .mode svg {
+            width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2;
+            stroke-linecap: round; stroke-linejoin: round;
+        }
+        [data-mode="dark"] .mode .moon, [data-mode="light"] .mode .sun { display: none; }
+
+        /* Search results hang under the rounded search bar. */
+        .suggestions {
+            display: none; position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 20;
+            background: var(--stock); color: var(--ink); border: 1px solid var(--rule); border-radius: 12px;
+            box-shadow: 0 18px 30px -18px rgba(0, 0, 0, .55); max-height: 420px; overflow-y: auto; padding: 6px;
+        }
+        .suggestion-item {
+            display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
+        }
+        .suggestion-item:hover, .suggestion-item.active { background: var(--ground-2); }
+        [data-mode="dark"] .suggestion-item:hover, [data-mode="dark"] .suggestion-item.active { background: #D3DAE0; }
+        .suggestion-poster { width: 34px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px; flex: none; }
+        .suggestion-title { font-weight: 600; font-size: 15px; line-height: 1.3; }
+        .suggestion-meta { font-size: 13px; color: var(--soft); }
+        .suggestions .loading { padding: 10px 12px; color: var(--soft); font-size: 14.5px; }
+
+        /* --- Status ---------------------------------------------------------------------------- */
+        #statusRegion:not(:empty) { margin-top: 20px; }
+        .status-banner {
+            display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px;
+            border-radius: 6px; background: var(--ground-2); color: var(--chalk); font-size: 15px; max-width: 760px;
+        }
+        .status-banner.error { background: var(--red); color: var(--stub-ink); }
+        .status-banner button {
+            border: 1px solid currentColor; background: none; color: inherit; border-radius: 4px;
+            padding: 4px 12px; cursor: pointer; font-weight: 600;
+        }
+        .spinner {
+            width: 16px; height: 16px; border-radius: 50%; flex: none;
+            border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* --- Your picks: small square stubs that wrap, so 3 and 10 picks share one layout ------- */
+        .picks-head {
+            margin-top: 36px; display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap;
+            color: var(--mist); font-size: 14px;
+        }
+        .picks-head h2 { font: 600 15px var(--sans); color: var(--chalk); }
+        .movie-chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; list-style: none; padding: 0; }
+        .movie-chips:empty { display: none; }
+        .movie-chip {
+            display: flex; align-items: center; gap: 10px; background: var(--ground-2); border-radius: 4px;
+            padding: 6px 6px 6px 6px; max-width: 100%;
+        }
+        .movie-chip-poster { width: 30px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px; flex: none; }
+        .movie-chip span { font-size: 14px; overflow-wrap: anywhere; }
+        .remove-btn {
+            flex: none; width: 28px; height: 28px; border: 0; background: none; color: var(--mist);
+            font-size: 18px; line-height: 1; cursor: pointer; border-radius: 4px;
+        }
+        .remove-btn:hover { color: var(--chalk); }
+        [data-mode="light"] .remove-btn { color: #46525F; }  /* --mist is 3.98:1 on the chip */
+        .warning { color: #B02C26; font-size: 14px; margin-top: 8px; }  /* --red is 4.44:1 on paper */
+        .warning:empty { display: none; }
+        [data-mode="dark"] .warning { color: #F08A84; }
+
+        /* Primary actions are tickets too, notched at both ends. */
+        .ticket-button {
+            font: 600 15px var(--sans); color: var(--stub-ink); background: var(--red); border: 0; border-radius: 4px;
+            padding: 14px 34px; cursor: pointer;
+            -webkit-mask: radial-gradient(circle at 0 50%, #0000 9px, #000 9.5px) left / 51% 100% no-repeat,
+                          radial-gradient(circle at 100% 50%, #0000 9px, #000 9.5px) right / 51% 100% no-repeat;
+                    mask: radial-gradient(circle at 0 50%, #0000 9px, #000 9.5px) left / 51% 100% no-repeat,
+                          radial-gradient(circle at 100% 50%, #0000 9px, #000 9.5px) right / 51% 100% no-repeat;
+        }
+        .ticket-button:active:not(:disabled) { transform: translateY(1px); }
+        .ticket-button:disabled { opacity: .45; cursor: not-allowed; }
+        .ticket-button[hidden] { display: none; }
+        /* The mask clips an outline, so focus is drawn as an inset ring instead. */
+        .ticket-button:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--stub-ink), inset 0 0 0 5px var(--red); }
+        .get-recommendations { margin-top: 22px; }
+
+        /* --- Tickets --------------------------------------------------------------------------- */
+        .recommendations h2 { font: 500 clamp(26px, 2.6vw, 32px)/1.1 var(--serif); margin: 48px 0 4px; }
+        .sub { color: var(--mist); font-size: 15px; margin-bottom: 24px; }
+        .tickets {
+            display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px;
+            list-style: none; padding: 0;
+        }
+        .tickets > li { display: grid; }
+        .movie-card {
+            position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 96px; height: 100%;
+            background: var(--stock); color: var(--ink); border-radius: 6px; box-shadow: var(--shadow); cursor: pointer;
+        }
+        /* The title's button is stretched over the whole ticket, so the ticket is one big target while
+           a screen reader still meets a heading and a button named by the film. */
+        .movie-card .open {
+            all: unset; cursor: pointer;
+        }
+        .movie-card .open::after { content: ''; position: absolute; inset: 0; border-radius: 6px; }
+        .movie-card .open:focus-visible::after { outline: 3px solid var(--focus); outline-offset: 3px; }
+        .movie-card:hover h3 { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+        .ticket-main { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 16px; padding: 16px; }
+        .movie-poster { width: 86px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px; background: var(--rule); }
+        .movie-card h3 { font: 600 23px/1.12 var(--serif); overflow-wrap: anywhere; }
+        .meta { color: var(--soft); font-size: 13.5px; margin: 3px 0 8px; }
+        /* The boxed mark is how age ratings are printed on posters and listings, so it reads at a glance. */
+        .cert { display: inline-block; border: 1px solid currentColor; border-radius: 2px; padding: 0 4px; font-size: 12px; font-weight: 600; line-height: 1.45; }
+        .rating { display: flex; align-items: baseline; gap: 4px; font-size: 13.5px; color: var(--ink); margin-top: 2px; }
+        .rating b { font-size: 15px; }
+        .rating .star { color: var(--star); }
+        .rating small { color: var(--soft); font-size: inherit; }
+        .fans { font-weight: 600; font-size: 14.5px; }
+        .desc {
+            font-size: 14.5px; color: var(--desc); margin-top: 4px;
+            display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
         }
 
-        @media (max-width: 560px) {
-            .container { padding: 18px 14px 40px; }
-            h1 { font-size: 1.4em; }
-            .subtitle { font-size: .88em; margin-bottom: 20px; }
-            .movie-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px 12px; }
-            .get-recommendations { width: 100%; }
-            .suggestions { max-height: 55vh; }
-            input[type="text"] { font-size: 16px; }   /* below 16px iOS Safari zooms on focus */
-            .movie-chip { width: 100%; justify-content: space-between; }
+        .stub {
+            position: relative; background: var(--red); color: var(--stub-ink); border-radius: 0 6px 6px 0;
+            border-left: 2px dashed var(--stock); display: flex; flex-direction: column; align-items: center;
+            justify-content: center; text-align: center; padding: 12px 6px;
+        }
+        /* Notches where the stub tears off. */
+        .stub::before, .stub::after {
+            content: ''; position: absolute; left: -10px; width: 18px; height: 18px; border-radius: 50%;
+            background: var(--ground);
+        }
+        .stub::before { top: -9px; }
+        .stub::after { bottom: -9px; }
+        .stub small { font-size: 12px; }
+        .rank { font: 500 46px/1 var(--serif); }
+        .stub .pct { font-size: 15px; font-weight: 600; margin-top: 10px; }
+        .of {
+            font-size: 12px; opacity: .9; margin-top: 10px; padding-top: 8px; line-height: 1.2;
+            border-top: 1px solid rgba(255, 255, 255, .35);
         }
 
-        /* Portrait phones: a horizontal card.
-         *
-         * One full-width column with a 2:3 poster made each card ~650px tall, so thirty results meant
-         * roughly 19,500px of scrolling. Turning the card sideways — small poster left, details right —
-         * brings it to ~170px per card, about a third of the scrolling, and puts the title and match
-         * explanation beside the artwork instead of below the fold. */
-        @media (max-width: 560px) and (orientation: portrait) {
-            .movie-grid { grid-template-columns: 1fr; gap: 12px; }
+        .more { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 36px; }
+        .more p { color: var(--mist); font-size: 14px; }
+        .empty-state { color: var(--mist); }
 
-            .movie-card {
-                display: grid;
-                grid-template-columns: 96px 1fr;
-                gap: 14px;
-                background: var(--surface);
-                border: 1px solid var(--line-soft);
-                border-radius: var(--radius);
-                padding: 10px;
-                align-items: start;
-            }
-
-            .movie-poster { box-shadow: none; }
-            .movie-card:hover .movie-poster { transform: none; box-shadow: none; }
-
-            .movie-card-content { padding: 0; min-width: 0; }
-            .movie-card h3 { font-size: 1em; }
-            .movie-meta { font-size: .74em; }
-            .movie-meta:nth-of-type(3) { -webkit-line-clamp: 2; font-size: .78em; margin: 6px 0; }
-            .match-score { font-size: .9em; margin-top: 8px; padding-top: 8px; }
-            .match-similar, .match-breakdown { font-size: .72em; }
+        /* --- Footer ---------------------------------------------------------------------------- */
+        footer {
+            margin-top: 72px; padding-top: 22px; border-top: 1px solid var(--ground-2);
+            display: flex; gap: 16px; align-items: center; flex-wrap: wrap; color: var(--mist); font-size: 13.5px;
         }
+        footer img { height: 14px; width: auto; }
 
-        html, body { max-width: 100%; overflow-x: hidden; }
-        .movie-card h3, .movie-chip span { overflow-wrap: anywhere; }
+        /* --- Detail view ----------------------------------------------------------------------- */
+        .detail-overlay {
+            position: fixed; inset: 0; z-index: 50; background: var(--backdrop);
+            display: grid; place-items: center; padding: 24px 16px; overflow-y: auto;
+        }
+        .detail-overlay[hidden] { display: none; }
+        .detail-dialog {
+            position: relative; width: min(960px, 100%); max-height: calc(100vh - 48px); overflow-y: auto;
+            background: var(--stock); color: var(--ink); border-radius: 8px;
+        }
+        .detail-dialog:focus { outline: none; }
+        .banner {
+            position: relative; aspect-ratio: 21 / 8; background: var(--ground-2) center / cover no-repeat;
+        }
+        .banner::after {
+            content: ''; position: absolute; inset: 0;
+            background: linear-gradient(to bottom, transparent 35%, var(--stock) 100%);
+        }
+        .detail-close {
+            position: absolute; top: 12px; right: 12px; z-index: 2; width: 40px; height: 40px; border-radius: 50%;
+            border: 0; background: rgba(20, 24, 28, .7); color: #fff; font-size: 24px; line-height: 1; cursor: pointer;
+        }
+        /* Only the stub overlaps the banner. The title always starts below it, so a long title or a
+           two-line tagline pushes the text down instead of up into the picture. */
+        .d-head {
+            --lift: 64px; display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 24px; padding: 0 32px;
+            margin-top: calc(-1 * var(--lift)); position: relative; z-index: 1; align-items: start;
+        }
+        .d-head > div:first-child { padding-top: calc(var(--lift) + 14px); }
+        .d-head h2 { font: 600 clamp(30px, 4vw, 46px)/1.05 var(--serif); overflow-wrap: anywhere; }
+        .tagline { font: italic 400 19px/1.35 var(--serif); color: var(--soft); margin-top: 6px; }
+        .tagline[hidden] { display: none; }
+        .d-meta { color: var(--soft); font-size: 14.5px; margin-top: 10px; display: flex; flex-wrap: wrap; column-gap: 18px; }
+        .d-meta .cert { align-self: center; }
+        .d-stub {
+            background: var(--red); color: var(--stub-ink); text-align: center; padding: 14px 8px; border-radius: 6px;
+        }
+        .d-stub .rank { font-size: 44px; }
+        .d-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 40px; padding: 24px 32px 36px; }
+        .d-body h3 { font: 600 15px var(--sans); margin: 26px 0 8px; }
+        .d-body > div > h3:first-child { margin-top: 0; }
+        .detail-synopsis { font-size: 16.5px; max-width: 62ch; }
+        .detail-why p { max-width: 62ch; }
+        .detail-why p + p { margin-top: 6px; }
+        .detail-loading { color: var(--soft); }
+        .cast {
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px;
+            list-style: none; padding: 0;
+        }
+        .cast img, .cast .noface {
+            width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 50%; background: var(--rule);
+        }
+        .cast b { display: block; font-size: 13.5px; margin-top: 6px; line-height: 1.25; }
+        .cast span { display: block; font-size: 12.5px; color: var(--soft); line-height: 1.25; }
+        .facts { border-left: 1px solid var(--rule); padding-left: 24px; }
+        .facts dt { font-size: 13px; color: var(--soft); margin-top: 12px; }
+        .facts dt:first-child { margin-top: 0; }
+        .facts dd { margin: 0; font-size: 14.5px; }
+
+        /* --- Smaller screens ------------------------------------------------------------------- */
+        @media (max-width: 880px) {
+            .tickets { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 720px) {
+            .d-head { --lift: 40px; grid-template-columns: 1fr 84px; padding: 0 18px; gap: 14px; }
+            .d-stub .rank { font-size: 34px; }
+            .d-body { grid-template-columns: 1fr; padding: 18px 18px 28px; gap: 8px; }
+            .facts { border-left: 0; padding-left: 0; border-top: 1px solid var(--rule); padding-top: 18px; }
+            .banner { aspect-ratio: 16 / 9; }
+        }
+        @media (max-width: 520px) {
+            .wrap { padding: 22px 16px 56px; }
+            .brand h1 { font-size: 26px; }
+            .tools { flex-basis: 100%; }
+            .movie-card { grid-template-columns: minmax(0, 1fr) 74px; }
+            .ticket-main { grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 12px; }
+            .movie-poster { width: 64px; }
+            .movie-card h3 { font-size: 19px; }
+            .rank { font-size: 34px; }
+            .stub .pct { font-size: 13px; }
+            .detail-overlay { padding: 0; }
+            .detail-dialog { max-height: 100vh; border-radius: 0; }
+        }
+        /* Touch targets: 44px for anything a thumb has to hit. */
+        @media (pointer: coarse) {
+            .detail-close { width: 44px; height: 44px; }
+            .remove-btn { width: 44px; height: 44px; }
+        }
 
         @media (prefers-reduced-motion: reduce) {
             .spinner { animation-duration: 2s; }
             *, *::before, *::after {
                 animation-duration: .01ms !important;
                 transition-duration: .01ms !important;
+                scroll-behavior: auto !important;
             }
         }
     </style>
 </head>
 <body>
-    <div class="container">
-        <h1>🎬 Movie Recommender</h1>
-        <p class="subtitle">Select 3-10 movies you love and get personalized recommendations</p>
-
-        <!--
-            ARIA combobox pattern. The search box was previously a bare <input> with a <div> of
-            results, which is invisible to a screen reader: nothing announced that suggestions had
-            appeared, how many there were, or which one was highlighted.
-
-            role="combobox" + aria-expanded + aria-controls + aria-activedescendant is the standard
-            pairing. aria-activedescendant is the important one — it lets focus stay in the input
-            (so typing keeps working) while still telling assistive tech which option is current.
-        -->
-        <div class="search-section">
-            <label for="searchInput" class="sr-only">Search for movies to add to your list</label>
-            <div class="search-box">
-                <input
-                    type="text"
-                    id="searchInput"
-                    placeholder="Search for movies..."
-                    role="combobox"
-                    aria-expanded="false"
-                    aria-controls="suggestions"
-                    aria-autocomplete="list"
-                    aria-describedby="searchHelp"
-                    autocomplete="off">
-                <p id="searchHelp" class="sr-only">
-                    Type at least two characters. Use the up and down arrow keys to review results,
-                    Enter to add a movie, and Escape to dismiss the list.
-                </p>
-                <div class="suggestions" id="suggestions" role="listbox"
-                     aria-label="Movie search results"></div>
+    <div class="wrap">
+        <header class="top">
+            <div class="brand">
+                <span class="mark" aria-hidden="true"></span>
+                <h1>Second Feature</h1>
             </div>
-        </div>
+
+            <div class="tools">
+                <!--
+                    ARIA combobox pattern: role="combobox" + aria-expanded + aria-controls +
+                    aria-activedescendant. aria-activedescendant is the important one. Focus stays in
+                    the input (so typing keeps working) while assistive tech is told which option is
+                    current.
+                -->
+                <div class="search-box">
+                    <label for="searchInput" class="sr-only">Search for a film you love</label>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2"/></svg>
+                    <input
+                        type="text"
+                        id="searchInput"
+                        placeholder="Add a film you love"
+                        role="combobox"
+                        aria-expanded="false"
+                        aria-controls="suggestions"
+                        aria-autocomplete="list"
+                        aria-describedby="searchHelp"
+                        autocomplete="off">
+                    <p id="searchHelp" class="sr-only">
+                        Type at least two characters. Use the up and down arrow keys to review results,
+                        Enter to add a film, and Escape to dismiss the list.
+                    </p>
+                    <div class="suggestions" id="suggestions" role="listbox" aria-label="Search results"></div>
+                </div>
+                <button type="button" class="mode" id="modeToggle">
+                    <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+                    <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                </button>
+            </div>
+        </header>
+        <p class="lede">Tell us a few films you love. We’ll find more like them and explain how we chose each one.</p>
 
         <!--
-            Status messages. aria-live="polite" means a screen reader announces changes here without
-            interrupting whatever it is currently reading. Previously failures only reached
-            console.error, so a blind user got no feedback at all — and neither did a sighted one.
+            Status messages. aria-live="polite" announces changes without interrupting whatever a
+            screen reader is currently reading.
         -->
         <div id="statusRegion" aria-live="polite" aria-atomic="true"></div>
 
-        <div class="selected-movies">
-            <h2>Your Selected Movies (<span id="count">0</span>/10)</h2>
-            <div class="movie-chips" id="selectedMovies"></div>
+        <section aria-labelledby="picksHeading">
+            <div class="picks-head">
+                <h2 id="picksHeading">Your picks</h2>
+                <span id="room" aria-live="polite"></span>
+            </div>
+            <ul class="movie-chips" id="selectedMovies"></ul>
             <p class="warning" id="warning"></p>
-        </div>
+            <button type="button" class="ticket-button get-recommendations" id="getRecommendations" disabled>
+                Get recommendations
+            </button>
+        </section>
 
-        <button class="get-recommendations" id="getRecommendations" disabled>
-            Get Recommendations
-        </button>
+        <section class="recommendations" id="recommendationsSection" aria-labelledby="recsHeading" hidden>
+            <h2 id="recsHeading">Recommended for you</h2>
+            <p class="sub">Best match first. Select a ticket for the cast, crew and full story.</p>
+            <ol class="tickets" id="movieGrid"></ol>
+            <div class="more">
+                <p id="shown" aria-live="polite"></p>
+                <button type="button" class="ticket-button" id="moreButton" hidden>Show 10 more</button>
+            </div>
+        </section>
 
-        <div class="recommendations" id="recommendationsSection" style="display: none;">
-            <h2>Recommended Movies For You</h2>
-            <div class="movie-grid" id="movieGrid"></div>
-        </div>
+        <footer>
+            <a href="https://www.themoviedb.org/"><img src="/tmdb-logo.svg" alt="TMDB" width="108" height="14"></a>
+            <span>This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
+        </footer>
     </div>
 
     <!--
-        Movie detail dialog. A sibling of .container, not a child, so it can cover the page.
-
-        Replaces an expand-in-place synopsis that could never have worked: the card text is truncated
-        to 100 characters before rendering, so un-clamping it revealed the same truncated string.
-
-        Deliberately weighted toward information rather than artwork — the backdrop is a banner strip,
-        not the content. Full synopsis, cast, crew, genres, and runtime are the point, plus the match
-        explanation, which is the thing this app has that others do not.
-
-        role="dialog" + aria-modal tells assistive technology the rest of the page is inert. Focus
-        moves in on open and returns to the card that opened it on close.
+        Movie detail dialog. A sibling of .wrap so it can cover the page. role="dialog" + aria-modal
+        tells assistive technology the rest of the page is inert; focus moves in on open, stays inside
+        while open, and returns to the ticket that opened it on close.
     -->
     <div id="detailOverlay" class="detail-overlay" hidden>
-        <div class="detail-dialog" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+        <div class="detail-dialog" role="dialog" aria-modal="true" aria-labelledby="detailTitle" tabindex="-1">
+            <div class="banner" id="detailBanner"></div>
             <button type="button" class="detail-close" id="detailClose" aria-label="Close details">&times;</button>
-            <div class="detail-banner" id="detailBanner">
-                <div class="detail-banner-text">
-                    <h2 class="detail-title" id="detailTitle"></h2>
-                    <p class="detail-meta" id="detailMeta"></p>
+            <div class="d-head">
+                <div>
+                    <h2 id="detailTitle"></h2>
+                    <p class="tagline" id="detailTagline" hidden></p>
+                    <p class="d-meta" id="detailMeta"></p>
                 </div>
+                <div id="detailStub"></div>
             </div>
-            <div class="detail-body" id="detailBody"></div>
+            <div class="d-body" id="detailBody"></div>
         </div>
     </div>
 
     <script>
         /**
-         * Movie Recommender — frontend.
+         * Second Feature — frontend.
          *
-         * Flow: search TMDB -> select 3-10 movies -> fan out to TMDB similar/recommendations for each
-         * pick -> score every candidate -> render the top 30 with a match breakdown.
+         * Flow: search TMDB -> pick 3-10 films -> one POST to /api/recommend -> render 30 tickets, 10
+         * at a time, each with the reason it was chosen. Selecting a ticket fetches that film's full
+         * details for the dialog.
          *
          * All TMDB access goes through our own /api proxy so the API key stays server-side.
          */
 
         /**
-         * API base path.
-         *
-         * Always relative, and it works in all three environments for the same reason: the API is
-         * always same-origin from the browser's point of view.
-         *
-         *   local dev  -> Express serves this page and the API together
-         *   Render     -> same, in production
-         *   Vercel     -> Vercel serves the page and *rewrites* /api/* through to Render (see
-         *                 vercel.json), so the browser never sees a second domain
-         *
-         * That rewrite is why there is no host detection here and no CORS configuration to keep in
-         * sync — including for preview deployments, whose domains change per branch.
+         * API base path. Always relative: locally Express serves this page and the API together, and
+         * on Vercel /api/* is rewritten to the backend (vercel.json), so the browser never sees a
+         * second domain and there is no CORS to keep in sync.
          */
         const API_URL = '/api';
 
@@ -963,26 +534,30 @@
         const MIN_MOVIES = 3;
         /** Maximum picks allowed. */
         const MAX_MOVIES = 10;
-        /**
-         * Segments in the match meter.
-         *
-         * 20 gives 5% resolution — fine enough to separate cards that differ by a few points, coarse
-         * enough that each segment stays visible at card width.
-         */
-        const SCORE_TICKS = 20;
-
+        /** Tickets shown at first, and added by each "Show 10 more". */
+        const PAGE_SIZE = 10;
         /** Debounce delay (ms) between keystrokes and firing a search. */
         const SEARCH_DEBOUNCE_MS = 500;
+        /**
+         * How long a request may take before the page says why it is slow.
+         *
+         * The backend scales to zero when idle, and waking it has measured 16 to 64 seconds. A search
+         * normally answers in under a second, so 4 seconds of silence almost always means a wake-up.
+         */
+        const SLOW_REQUEST_MS = 4000;
+        const SLOW_MESSAGE = 'Still working. If nobody has used the site for a while, the server can ' +
+            'take up to a minute to wake up.';
 
-        /** @type {Array<object>} The user's selected movies, in pick order. */
+        /** @type {Array<object>} The user's picks, in pick order. */
         const selectedMovies = [];
         /** @type {Object<string, Array<object>>} Memoized search results, keyed by exact query. */
         const searchCache = {};
         /**
          * TMDB ids with an in-flight details request from selectMovie().
          *
-         * Needed because selectMovie's duplicate and limit guards run *before* an await, so two fast
-         * clicks on the same suggestion would both pass the checks and both push. See selectMovie().
+         * selectMovie's duplicate and limit guards run *before* an await, so two fast clicks on the
+         * same suggestion would both pass the checks and both push. Claiming the id synchronously
+         * closes that window.
          *
          * @type {Set<number>}
          */
@@ -990,14 +565,17 @@
 
         let searchTimeout;
         /**
-         * Monotonic counter identifying the most recently *issued* search.
-         *
-         * The debounce alone does not prevent overlapping in-flight requests: typing "bat", pausing,
-         * then typing "man" fires two searches, and if the older one resolves second it would render
-         * results for "bat" while the input reads "batman". Each response compares its own token
-         * against this value and discards itself if it is no longer the newest.
+         * Identifies the most recently *issued* search. The debounce alone does not prevent
+         * overlapping requests: "bat", a pause, then "man" fires two, and if the older one resolves
+         * second it would show results for "bat" under "batman". Each response checks its token.
          */
         let latestSearchToken = 0;
+        // Requests the wake-up notice is waiting on. A search the person abandoned or replaced no
+        // longer counts, so it can neither show the notice nor clear one another request needs.
+        const slowPending = new Set();
+        // True while /api/recommend is in flight, so changing picks can't re-enable the button and
+        // start a second request that races the first.
+        let recommending = false;
 
         /** Index of the keyboard-highlighted suggestion; -1 when none is. */
         let activeSuggestion = -1;
@@ -1005,67 +583,174 @@
         /** localStorage key for the user's picks. Versioned so a shape change can't break loading. */
         const STORAGE_KEY = 'movieRecommender.picks.v1';
 
-        const searchInput = document.getElementById('searchInput');
-        const suggestionsDiv = document.getElementById('suggestions');
-        const selectedMoviesDiv = document.getElementById('selectedMovies');
-        const countSpan = document.getElementById('count');
-        const warningP = document.getElementById('warning');
-        const getRecommendationsBtn = document.getElementById('getRecommendations');
-        const statusRegion = document.getElementById('statusRegion');
+        /**
+         * The results currently on screen, and how many picks produced them. Kept separately from
+         * selectedMovies because "2 of 3 picks" must describe the request, not chips added since.
+         */
+        const results = { recs: [], shown: 0, pickCount: 0 };
+
+        const $ = id => document.getElementById(id);
+        const searchInput = $('searchInput');
+        const suggestionsDiv = $('suggestions');
+        const selectedMoviesList = $('selectedMovies');
+        const roomSpan = $('room');
+        const warningP = $('warning');
+        const getRecommendationsBtn = $('getRecommendations');
+        const statusRegion = $('statusRegion');
+        const movieGrid = $('movieGrid');
+        const moreButton = $('moreButton');
+
+        /**
+         * Creates an element with an optional class and plain text.
+         *
+         * @param {string} tag - Element name.
+         * @param {string} [className] - CSS class.
+         * @param {string} [text] - Assigned via textContent, never parsed as markup. TMDB data is
+         *   community-edited, so it is never interpolated into HTML.
+         * @returns {HTMLElement}
+         */
+        function el(tag, className, text) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text !== undefined && text !== null) node.textContent = text;
+            return node;
+        }
+
+        /**
+         * Joins names as prose: "A", "A and B", "A, B and C".
+         *
+         * @param {string[]} items
+         * @returns {string}
+         */
+        function listJoin(items) {
+            if (items.length < 2) return items.join('');
+            return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+        }
+
+        $('modeToggle').addEventListener('click', () => window.colourMode.toggle());
+        // The head script ran before the button existed, so give it its label now.
+        window.colourMode.apply();
+
+        /* ===========================================================================================
+           STATUS
+           =========================================================================================== */
 
         /**
          * Shows a status message, replacing any previous one.
-         *
-         * Failures previously only reached `console.error`, so nothing appeared on screen and nothing
-         * was announced to a screen reader — the app just looked like it had done nothing. The
-         * container is `aria-live="polite"`, so writing here announces the message without cutting off
-         * whatever is currently being read.
          *
          * @param {string} message - Text to show. Set via textContent, never parsed as markup.
          * @param {object} [options]
          * @param {'info'|'error'} [options.type]
          * @param {boolean} [options.spinner] - Show a progress indicator.
          * @param {() => void} [options.onRetry] - Adds a Retry button wired to this callback.
+         * @param {string} [options.kind] - Tag so a caller can later clear only its own message.
          */
-        function showStatus(message, { type = 'info', spinner = false, onRetry } = {}) {
+        function showStatus(message, { type = 'info', spinner = false, onRetry, kind = '' } = {}) {
             statusRegion.replaceChildren();
+            statusRegion.dataset.kind = kind;
 
-            const banner = document.createElement('div');
-            banner.className = `status-banner ${type}`;
-
+            const banner = el('div', `status-banner ${type}`);
             if (spinner) {
-                const dot = document.createElement('span');
-                dot.className = 'spinner';
-                // Decorative: the adjacent text already conveys the state.
+                const dot = el('span', 'spinner');
+                // Decorative: the text already conveys the state.
                 dot.setAttribute('aria-hidden', 'true');
                 banner.appendChild(dot);
             }
-
-            const text = document.createElement('span');
-            text.textContent = message;
-            banner.appendChild(text);
+            banner.appendChild(el('span', null, message));
 
             if (onRetry) {
-                const retry = document.createElement('button');
+                const retry = el('button', null, 'Retry');
                 retry.type = 'button';
-                retry.textContent = 'Retry';
                 retry.addEventListener('click', onRetry);
                 banner.appendChild(retry);
             }
-
             statusRegion.appendChild(banner);
         }
 
         /** Removes any status message. */
         function clearStatus() {
             statusRegion.replaceChildren();
+            statusRegion.dataset.kind = '';
         }
 
         /**
-         * Opens or closes the suggestions list, keeping ARIA state in sync.
+         * Awaits a request, explaining the wait if it runs long.
          *
-         * Screen readers rely on `aria-expanded` to announce that results appeared. Toggling display
-         * without it leaves them silent.
+         * Without this, the first visitor after a quiet spell stares at a search box that does nothing
+         * for up to a minute and reasonably concludes the site is broken. The notice is cleared when
+         * the request settles either way, but only if it is still the message on screen, so it never
+         * wipes an error or a result message written in the meantime.
+         *
+         * @template T
+         * @param {Promise<T>} promise - The request.
+         * @param {string} [message] - What to say while waiting.
+         * @returns {Promise<T>}
+         */
+        async function withSlowNotice(promise, isCurrent = () => true) {
+            const entry = { isCurrent };
+            slowPending.add(entry);
+            const timer = setTimeout(() => {
+                if (isCurrent()) showStatus(SLOW_MESSAGE, { spinner: true, kind: 'slow' });
+            }, SLOW_REQUEST_MS);
+            try {
+                return await promise;
+            } finally {
+                clearTimeout(timer);
+                slowPending.delete(entry);
+                refreshSlowNotice();
+            }
+        }
+
+        /** Clears the wake-up notice once no request that still matters is waiting. */
+        function refreshSlowNotice() {
+            const waiting = [...slowPending].some(entry => entry.isCurrent());
+            if (!waiting && statusRegion.dataset.kind === 'slow') clearStatus();
+        }
+
+        /**
+         * Reads a failed response's error message, falling back to its status.
+         *
+         * @param {Response} response
+         * @returns {Promise<Error>}
+         */
+        async function responseError(response) {
+            // The server sends `{ error: "..." }`; fall back to the status if the body is not JSON.
+            let message = `Request failed (${response.status})`;
+            try {
+                const body = await response.json();
+                if (body && typeof body.error === 'string') message = body.error;
+            } catch {
+                // Non-JSON error body: keep the status-based message.
+            }
+            const error = new Error(message);
+            error.status = response.status;
+            return error;
+        }
+
+        /**
+         * Fetches JSON from our API, turning a non-2xx response into a thrown Error.
+         *
+         * The server propagates real status codes (400 bad input, 404 unknown film, 503 no TMDB key),
+         * so checking `ok` is what makes a failed call look like a failure rather than an empty result.
+         *
+         * @param {string} url - URL to request.
+         * @param {object} [init] - fetch options.
+         * @returns {Promise<object>} Parsed JSON body.
+         * @throws {Error} If the response status is not 2xx.
+         */
+        async function fetchJson(url, init) {
+            const response = await fetch(url, init);
+            if (!response.ok) throw await responseError(response);
+            return response.json();
+        }
+
+        /* ===========================================================================================
+           SEARCH
+           =========================================================================================== */
+
+        /**
+         * Opens or closes the suggestions list, keeping ARIA state in sync. Screen readers rely on
+         * `aria-expanded` to announce that results appeared.
          *
          * @param {boolean} open
          */
@@ -1079,11 +764,8 @@
         }
 
         /**
-         * Moves the keyboard highlight through the suggestions.
-         *
-         * Focus deliberately stays in the input so typing keeps working; `aria-activedescendant`
-         * is what tells assistive technology which option is current. That is the whole point of the
-         * combobox pattern — moving real focus into the list would break typing.
+         * Moves the keyboard highlight through the suggestions. Focus stays in the input so typing
+         * keeps working; `aria-activedescendant` tells assistive technology which option is current.
          *
          * @param {number} delta - +1 for down, -1 for up.
          */
@@ -1091,7 +773,7 @@
             const items = [...suggestionsDiv.querySelectorAll('.suggestion-item')];
             if (items.length === 0) return;
 
-            // Wraps at both ends, which is what the ARIA authoring practices describe.
+            // Wraps at both ends, as the ARIA authoring practices describe.
             activeSuggestion = (activeSuggestion + delta + items.length) % items.length;
 
             items.forEach((item, i) => {
@@ -1111,19 +793,16 @@
             activeSuggestion = -1;
 
             if (query.length < 2) {
+                // Abandon any search in flight: its answer must not reopen the list or keep the
+                // wake-up notice showing for a box that is now empty.
+                latestSearchToken++;
+                refreshSlowNotice();
                 setSuggestionsOpen(false);
                 return;
             }
-
             searchTimeout = setTimeout(() => searchMovies(query), SEARCH_DEBOUNCE_MS);
         });
 
-        /**
-         * Keyboard control for the suggestions list.
-         *
-         * The dropdown was previously mouse-only: a keyboard user could type a query and then had no
-         * way to select a result.
-         */
         searchInput.addEventListener('keydown', (e) => {
             const isOpen = suggestionsDiv.style.display === 'block';
 
@@ -1134,14 +813,12 @@
                 moveActiveSuggestion(e.key === 'ArrowDown' ? 1 : -1);
                 return;
             }
-
             if (e.key === 'Enter') {
                 if (!isOpen || activeSuggestion < 0) return;
                 e.preventDefault();
                 suggestionsDiv.querySelectorAll('.suggestion-item')[activeSuggestion]?.click();
                 return;
             }
-
             if (e.key === 'Escape') {
                 if (!isOpen) return;
                 e.preventDefault();
@@ -1150,61 +827,19 @@
         });
 
         /**
-         * Fetches JSON from our API, turning a non-2xx response into a thrown Error.
+         * Replaces the suggestions list with a single plain-text line.
          *
-         * The server now propagates real status codes: 400 for a malformed request, 404 for an
-         * unknown movie, 503 when it has no TMDB key. Previously every failure arrived as HTTP 200
-         * with a `{ success: false }` body, so `response.json()` succeeded and the caller silently
-         * treated a broken call as an empty result. Checking `ok` is what makes those statuses useful.
-         *
-         * @param {string} url - Absolute or relative URL to request.
-         * @returns {Promise<object>} Parsed JSON body.
-         * @throws {Error} If the response status is not 2xx.
-         */
-        async function fetchJson(url) {
-            const response = await fetch(url);
-
-            if (!response.ok) {
-                // The server sends `{ error: "..." }`; fall back to the status if the body is not JSON.
-                let message = `Request failed (${response.status})`;
-                try {
-                    const body = await response.json();
-                    if (body && typeof body.error === 'string') message = body.error;
-                } catch {
-                    // Non-JSON error body — keep the status-based message.
-                }
-                const error = new Error(message);
-                error.status = response.status;
-                throw error;
-            }
-
-            return response.json();
-        }
-
-        /**
-         * Replaces the suggestions dropdown with a single plain-text status line.
-         *
-         * Uses textContent rather than innerHTML so that any message derived from an error or API
-         * payload cannot inject markup.
-         *
-         * @param {string} message - Text to display.
+         * @param {string} message - Text to display, via textContent.
          */
         function showSuggestionStatus(message) {
-            suggestionsDiv.replaceChildren();
-            const div = document.createElement('div');
-            div.className = 'loading';
-            div.textContent = message;
-            suggestionsDiv.appendChild(div);
+            suggestionsDiv.replaceChildren(el('div', 'loading', message));
             setSuggestionsOpen(true);
         }
 
         /**
-         * Searches TMDB and renders the results into the suggestions dropdown.
+         * Searches TMDB and renders the results. Stale responses are dropped via `latestSearchToken`.
          *
-         * Stale responses are discarded via `latestSearchToken`, so results always correspond to the
-         * most recent query the user typed regardless of network ordering.
-         *
-         * @param {string} query - Search text (already trimmed, at least 2 characters).
+         * @param {string} query - Search text (trimmed, at least 2 characters).
          */
         async function searchMovies(query) {
             // Claim a token before doing anything async; any later call supersedes this one.
@@ -1216,119 +851,87 @@
                 return;
             }
 
-            showSuggestionStatus('Searching...');
+            showSuggestionStatus('Searching…');
 
             try {
-                const data = await fetchJson(`${API_URL}/search?query=${encodeURIComponent(query)}`);
+                const data = await withSlowNotice(
+                    fetchJson(`${API_URL}/search?query=${encodeURIComponent(query)}`),
+                    () => token === latestSearchToken);
 
-                // A newer search was issued while this one was in flight - drop this result.
+                // A newer search was issued while this one was in flight.
                 if (token !== latestSearchToken) return;
 
                 if (data.results && data.results.length > 0) {
                     /*
-                     * The require-atomic-updates warning on the next line is a false positive. The
-                     * cache key is this call's own `query` and the value is its own response, so the
-                     * write is idempotent: two concurrent searches for different queries touch
-                     * different keys, and two for the same query write identical values. The real
-                     * user-visible ordering hazard is handled by the `latestSearchToken` check above,
-                     * which decides what actually gets rendered.
+                     * require-atomic-updates is a false positive here. The key is this call's own
+                     * query and the value its own response, so two concurrent searches touch
+                     * different keys or write identical values. What gets *rendered* is decided by
+                     * the token check above.
                      */
                     // eslint-disable-next-line require-atomic-updates
                     searchCache[query] = data.results;
                     displaySuggestions(data.results);
                 } else {
-                    showSuggestionStatus('No movies found');
+                    showSuggestionStatus('No films found. Try another spelling or a shorter title.');
                 }
             } catch (error) {
                 if (token !== latestSearchToken) return;
-                // The server's message is specific and user-safe (e.g. "Query too long"), so prefer
-                // it over a generic string.
-                showSuggestionStatus(error.message || 'Error: could not reach the server');
+                // The server's message is specific and user-safe (e.g. "Query too long").
+                showSuggestionStatus(error.message || 'Could not reach the server.');
                 console.error('Search failed:', error);
             }
         }
 
         /**
-         * Placeholder poster shown when TMDB has no artwork for a title.
+         * Placeholder poster for a title TMDB has no artwork for.
          *
          * @param {number} width - Placeholder width in px.
          * @param {number} height - Placeholder height in px.
-         * @param {string} label - Text drawn in the centre.
          * @returns {string} An inline SVG data URI.
          */
-        function placeholderPoster(width, height, label) {
+        function placeholderPoster(width, height) {
             const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
-                `<rect width="${width}" height="${height}" fill="#ddd"/>` +
+                `<rect width="${width}" height="${height}" fill="#D6DDE3"/>` +
                 `<text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" ` +
-                `fill="#999" font-size="${Math.round(height / 20)}">${label}</text></svg>`;
+                `fill="#5D6B79" font-family="sans-serif" font-size="${Math.round(width / 7)}">No image</text></svg>`;
             return `data:image/svg+xml,${encodeURIComponent(svg)}`;
         }
 
         /**
-         * TMDB poster widths offered to the browser for the result grid.
-         *
-         * Capped at w500 on purpose. w500 is what the grid already requested, and it is a close fit
-         * for the widest rendered poster (283px at 2x density). Offering w780 as well would let
-         * high-density desktops pick something *heavier* than today — the opposite of the point.
+         * TMDB poster widths offered for a ticket's poster. It renders at 86px (64px on phones), so
+         * w185 covers a 2x screen and w342 a 3x one; anything larger would only cost bandwidth.
          */
-        const POSTER_WIDTHS = [185, 342, 500];
+        const POSTER_WIDTHS = [92, 185, 342];
+        /** Rendered width of a ticket poster. Mirrors `.movie-poster` in the stylesheet. */
+        const POSTER_SIZES = '(max-width: 520px) 64px, 86px';
 
         /**
-         * Rendered width of a result poster at each breakpoint. Mirrors the `.movie-grid` and
-         * portrait-card rules in the stylesheet:
+         * Builds a poster <img>.
          *
-         *   portrait phone  96px  (.movie-card is a 96px column plus content)
-         *   small landscape 170px (minmax(140px, 1fr), ~3 columns in 532px of content)
-         *   tablet          205px (minmax(190px, 1fr), ~4 columns in 864px)
-         *   desktop         283px (minmax(240px, 1fr), 4 columns in 1184px)
-         *
-         * These must be kept in step with the CSS by hand. A stale value here is the one way this
-         * goes visibly wrong: too small a number and the browser fetches an image with less detail
-         * than the space it lands in, so posters look soft. There is no way to catch that in a test
-         * without a layout engine — it needs a real device.
-         */
-        const POSTER_SIZES = '(max-width: 560px) and (orientation: portrait) 96px, ' +
-            '(max-width: 560px) 170px, (max-width: 900px) 205px, 283px';
-
-        /**
-         * Builds a poster <img> element.
-         *
-         * @param {string|null} posterPath - TMDB poster_path, or null/undefined if absent.
-         * @param {string} size - TMDB image size segment, e.g. 'w92' or 'w500'. Also the fallback
-         *   for browsers that ignore srcset.
-         * @param {string} title - Movie title, used as alt text.
-         * @param {string} className - CSS class for the element.
+         * @param {string|null} posterPath - TMDB poster_path, or null when there is none.
+         * @param {string} size - TMDB size segment, e.g. 'w92'. Also the fallback without srcset.
+         * @param {string} className - CSS class.
          * @param {number} w - Placeholder width.
          * @param {number} h - Placeholder height.
-         * @param {string} [sizes] - Rendered width per breakpoint. When given, the browser is offered
-         *   POSTER_WIDTHS and picks one using this plus the device's pixel density. Omitted for the
-         *   small fixed-size posters, where w92 is already smaller than any variant worth offering.
+         * @param {string} [sizes] - When given, POSTER_WIDTHS are offered and the browser picks one.
          * @returns {HTMLImageElement}
          */
-        function buildPoster(posterPath, size, title, className, w, h, sizes) {
+        function buildPoster(posterPath, size, className, w, h, sizes) {
             const img = document.createElement('img');
-            img.src = posterPath
-                ? `https://image.tmdb.org/t/p/${size}${posterPath}`
-                : placeholderPoster(w, h, 'No Image');
+            img.src = posterPath ? `https://image.tmdb.org/t/p/${size}${posterPath}` : placeholderPoster(w, h);
             if (posterPath && sizes) {
-                img.srcset = POSTER_WIDTHS
-                    .map(n => `https://image.tmdb.org/t/p/w${n}${posterPath} ${n}w`)
-                    .join(', ');
+                img.srcset = POSTER_WIDTHS.map(n => `https://image.tmdb.org/t/p/w${n}${posterPath} ${n}w`).join(', ');
                 img.sizes = sizes;
             }
-            // Assigning via the property (not an HTML attribute string) means a title containing
-            // quotes or angle brackets cannot break out of the markup.
-            img.alt = title || 'Movie poster';
+            // Decorative: every poster sits next to its title, so alt text would read the title twice.
+            img.alt = '';
             img.className = className;
             img.loading = 'lazy';
             return img;
         }
 
         /**
-         * Renders search results into the suggestions dropdown.
-         *
-         * Elements are constructed with createElement/textContent rather than innerHTML. TMDB data is
-         * third-party and community-edited, so titles and overviews are never interpolated into markup.
+         * Renders search results into the suggestions list.
          *
          * @param {Array<object>} movies - TMDB search results.
          */
@@ -1336,32 +939,21 @@
             suggestionsDiv.replaceChildren();
 
             movies.slice(0, 10).forEach((movie, index) => {
-                const year = movie.release_date ? movie.release_date.substring(0, 4) : 'N/A';
-                const rating = movie.vote_average ? movie.vote_average.toFixed(1) : 'N/A';
+                const year = movie.release_date ? movie.release_date.substring(0, 4) : 'year unknown';
 
-                const item = document.createElement('div');
-                item.className = 'suggestion-item';
+                const item = el('div', 'suggestion-item');
                 // aria-activedescendant references an element by id, so each option needs one.
                 item.id = `suggestion-${index}`;
                 item.setAttribute('role', 'option');
                 item.setAttribute('aria-selected', 'false');
 
-                const content = document.createElement('div');
-                content.className = 'suggestion-content';
-
-                const titleDiv = document.createElement('div');
-                titleDiv.className = 'suggestion-title';
-                titleDiv.textContent = `${movie.title} (${year})`;
-
-                const metaDiv = document.createElement('div');
-                metaDiv.className = 'suggestion-meta';
-                metaDiv.textContent = `Rating: ${rating}/10`;
-
-                content.append(titleDiv, metaDiv);
-                item.append(
-                    buildPoster(movie.poster_path, 'w92', movie.title, 'suggestion-poster', 50, 75),
-                    content
+                const content = el('div');
+                content.append(
+                    el('div', 'suggestion-title', `${movie.title} (${year})`),
+                    el('div', 'suggestion-meta',
+                        movie.vote_average ? `★ ${movie.vote_average.toFixed(1)} /10` : 'Not yet rated')
                 );
+                item.append(buildPoster(movie.poster_path, 'w92', 'suggestion-poster', 34, 51), content);
                 item.addEventListener('click', () => selectMovie(movie));
                 suggestionsDiv.appendChild(item);
             });
@@ -1370,44 +962,35 @@
             setSuggestionsOpen(true);
         }
 
+        /* ===========================================================================================
+           PICKS
+           =========================================================================================== */
+
         /**
-         * Adds a movie to the selection, fetching its full details (genres, director, cast) first.
-         *
-         * The duplicate and limit checks below run before an `await`, so without a guard two rapid
-         * clicks on the same suggestion would both pass validation and both push, producing a
-         * duplicate chip and allowing the MAX_MOVIES cap to be exceeded. `pendingSelections` closes
-         * that window by claiming the id synchronously.
+         * Adds a film to the picks, fetching its details first.
          *
          * @param {object} movie - A TMDB search result; only `id` and `title` are required here.
          */
         async function selectMovie(movie) {
             if (selectedMovies.length + pendingSelections.size >= MAX_MOVIES) {
-                warningP.textContent = `Maximum ${MAX_MOVIES} movies allowed`;
+                warningP.textContent = `You can pick up to ${MAX_MOVIES} films. Remove one to add another.`;
                 return;
             }
-
             if (selectedMovies.some(m => m.id === movie.id) || pendingSelections.has(movie.id)) {
-                warningP.textContent = 'Movie already selected';
+                warningP.textContent = `${movie.title} is already in your picks.`;
                 return;
             }
 
             pendingSelections.add(movie.id);
 
             try {
-                const fullMovie = await fetchJson(`${API_URL}/movie/${movie.id}`);
+                const fullMovie = await withSlowNotice(fetchJson(`${API_URL}/movie/${movie.id}`));
 
                 selectedMovies.push({
                     id: fullMovie.id,
                     title: fullMovie.title,
                     year: fullMovie.release_date ? fullMovie.release_date.substring(0, 4) : 'N/A',
-                    poster: fullMovie.poster_path,
-                    rating: fullMovie.vote_average,
-                    genres: fullMovie.genres || [],
-                    director: fullMovie.credits?.crew?.find(c => c.job === 'Director')?.name || 'N/A',
-                    // NOTE: only the top 3 actors are kept, but candidates are compared against their
-                    // top 10, so actor overlap almost never fires. This asymmetry is deliberate for
-                    // now and is addressed when the scoring model is rebuilt.
-                    actors: fullMovie.credits?.cast?.slice(0, 3).map(a => a.name) || []
+                    poster: fullMovie.poster_path
                 });
 
                 updateSelectedMovies();
@@ -1416,47 +999,32 @@
                 warningP.textContent = '';
             } catch (error) {
                 console.error('Error fetching movie details:', error);
-                showStatus(`Could not load "${movie.title}". ${error.message}`, {
+                showStatus(`Could not add "${movie.title}". ${error.message}`, {
                     type: 'error',
                     onRetry: () => { clearStatus(); selectMovie(movie); }
                 });
             } finally {
-                // Always release the claim, or a failed fetch would permanently block re-selection.
+                // Always release the claim, or a failed fetch would block re-selection for good.
                 pendingSelections.delete(movie.id);
             }
         }
 
         /**
-         * Re-renders the selected-movie chips and syncs the counter, button state, and warning text.
-         *
-         * Remove buttons carry the movie's TMDB id in a data attribute and are wired through a single
-         * delegated listener (see below) rather than an inline `onclick="removeMovie(i)"`. Keying on
-         * id instead of array index removes the coupling between rendered markup and array position,
-         * and avoids needing a global function reachable from an HTML attribute.
-         */
-        /**
-         * Saves the current picks so a refresh does not wipe them.
-         *
-         * Only the trimmed fields the UI needs are stored — not the full TMDB payload, which is
-         * ~34 KB per film and would blow past localStorage's ~5 MB budget with a handful of picks.
-         *
-         * Storage can throw (private browsing, quota exceeded, disabled entirely). Losing persistence
-         * must never break the app, so failures are swallowed deliberately.
+         * Saves the picks so a refresh does not wipe them. Only the trimmed fields the page needs are
+         * stored: the full TMDB payload is ~34 KB per film. Storage can throw (private browsing, quota,
+         * disabled); losing persistence must never break the page, so failures are swallowed.
          */
         function savePicks() {
             try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(selectedMovies));
             } catch {
-                // Non-fatal: the session still works, it just will not survive a refresh.
+                // Non-fatal: the session still works, it just won't survive a refresh.
             }
         }
 
         /**
-         * Restores picks saved by a previous session.
-         *
-         * Everything is validated rather than trusted: localStorage is user-writable and may hold
-         * data from an older version of this code. Anything malformed is discarded rather than
-         * allowed to render.
+         * Restores picks saved by a previous visit. localStorage is user-writable and may hold data
+         * from an older version of this page, so anything malformed is discarded.
          *
          * @returns {number} How many picks were restored.
          */
@@ -1467,454 +1035,185 @@
             } catch {
                 return 0;
             }
-
             if (!Array.isArray(stored)) return 0;
 
-            const valid = stored.filter(m =>
-                m && typeof m.id === 'number' && typeof m.title === 'string');
-
+            const valid = stored.filter(m => m && typeof m.id === 'number' && typeof m.title === 'string');
             selectedMovies.push(...valid.slice(0, MAX_MOVIES));
             return selectedMovies.length;
         }
 
-        function updateSelectedMovies() {
-            selectedMoviesDiv.replaceChildren();
-
-            selectedMovies.forEach(movie => {
-                const chip = document.createElement('div');
-                chip.className = 'movie-chip';
-
-                const content = document.createElement('div');
-                content.className = 'movie-chip-content';
-
-                if (movie.poster) {
-                    content.appendChild(
-                        buildPoster(movie.poster, 'w92', movie.title, 'movie-chip-poster', 50, 75)
-                    );
-                }
-
-                const label = document.createElement('span');
-                label.textContent = `${movie.title} (${movie.year})`;
-                content.appendChild(label);
-
-                const removeBtn = document.createElement('button');
-                removeBtn.className = 'remove-btn';
-                removeBtn.type = 'button';
-                removeBtn.textContent = '×';
-                removeBtn.dataset.movieId = String(movie.id);
-                removeBtn.setAttribute('aria-label', `Remove ${movie.title}`);
-
-                chip.append(content, removeBtn);
-                selectedMoviesDiv.appendChild(chip);
-            });
-
-            countSpan.textContent = selectedMovies.length;
-            getRecommendationsBtn.disabled = selectedMovies.length < MIN_MOVIES;
-
-            // Persist here rather than at each call site, so add, remove, and restore are all covered
-            // by one place that cannot be forgotten.
-            savePicks();
-
-            if (selectedMovies.length < MIN_MOVIES) {
-                const remaining = MIN_MOVIES - selectedMovies.length;
-                warningP.textContent = `Please select at least ${remaining} more movie(s)`;
-            } else {
-                warningP.textContent = '';
+        /**
+         * Says what the person can still do with their picks, rather than showing a bare count.
+         *
+         * @returns {string}
+         */
+        function roomMessage() {
+            const count = selectedMovies.length;
+            if (count < MIN_MOVIES) {
+                const need = MIN_MOVIES - count;
+                return count === 0
+                    ? `Add at least ${MIN_MOVIES} films to get recommendations`
+                    : `Add at least ${need} more to get recommendations`;
             }
+            if (count >= MAX_MOVIES) return 'That’s the maximum. Remove one to add another.';
+            return `You can add up to ${MAX_MOVIES - count} more`;
         }
 
-        // Delegated handler for every chip's remove button, present and future.
-        selectedMoviesDiv.addEventListener('click', (e) => {
+        /**
+         * Re-renders the pick chips and syncs the hint and the button. Remove buttons carry the film's
+         * id in a data attribute and go through one delegated listener, so markup and array position
+         * are never coupled.
+         */
+        function updateSelectedMovies() {
+            selectedMoviesList.replaceChildren();
+
+            for (const movie of selectedMovies) {
+                const chip = el('li', 'movie-chip');
+                if (movie.poster) chip.appendChild(buildPoster(movie.poster, 'w92', 'movie-chip-poster', 30, 45));
+                chip.appendChild(el('span', null, movie.title));
+
+                const removeBtn = el('button', 'remove-btn', '×');
+                removeBtn.type = 'button';
+                removeBtn.dataset.movieId = String(movie.id);
+                removeBtn.setAttribute('aria-label', `Remove ${movie.title}`);
+                chip.appendChild(removeBtn);
+
+                selectedMoviesList.appendChild(chip);
+            }
+
+            roomSpan.textContent = roomMessage();
+            getRecommendationsBtn.disabled = recommending || selectedMovies.length < MIN_MOVIES;
+
+            // Persist here rather than at each call site, so add, remove and restore are all covered.
+            savePicks();
+        }
+
+        selectedMoviesList.addEventListener('click', (e) => {
             const btn = e.target.closest('.remove-btn');
             if (!btn) return;
             removeMovie(Number(btn.dataset.movieId));
         });
 
         /**
-         * Removes a movie from the selection by TMDB id.
+         * Removes a film from the picks by TMDB id.
          *
-         * @param {number} movieId - TMDB id of the movie to drop.
+         * @param {number} movieId
          */
         function removeMovie(movieId) {
             const index = selectedMovies.findIndex(m => m.id === movieId);
             if (index === -1) return;
             selectedMovies.splice(index, 1);
+            warningP.textContent = '';
             updateSelectedMovies();
         }
 
+        /* ===========================================================================================
+           RECOMMENDATIONS
+           =========================================================================================== */
+
         getRecommendationsBtn.addEventListener('click', getRecommendations);
 
-        /**
-         * Builds the recommendation list from the user's selections and renders it.
-         *
-         * For each selected movie this asks TMDB for both `similar` and `recommendations`, fetches
-         * full details for every candidate, and scores it against that selection. Candidates surfaced
-         * by more than one pick accumulate a match count.
-         *
-         * PERFORMANCE: candidate details are fetched serially inside a nested loop, so a 10-movie
-         * selection issues up to ~200 sequential round-trips and can take 30-60 seconds. This is a
-         * known architectural limitation, not an oversight - it is resolved by moving the pipeline
-         * server-side behind a cache.
-         *
-         * KNOWN ISSUES (deliberately left for the scoring rebuild, so the same code is not fixed
-         * twice): the `combined.slice(0, 20)` below discards the `recommendations` results because
-         * `similar` already fills 20 slots; the score-max branch for multi-match candidates is
-         * unreachable; equal scores tie-break by insertion order, favouring the first-picked movie;
-         * and the catch below wraps the whole candidate loop, so a single failed request (a TMDB 429
-         * is likely at this request volume) silently drops the rest of that movie's candidates.
-         */
+        /** Requests recommendations for the current picks and renders them. */
         async function getRecommendations() {
-            if (selectedMovies.length < MIN_MOVIES) return;
+            if (recommending || selectedMovies.length < MIN_MOVIES) return;
 
+            recommending = true;
             getRecommendationsBtn.disabled = true;
-            getRecommendationsBtn.textContent = 'Finding similar movies...';
-
+            getRecommendationsBtn.textContent = 'Finding films…';
             // A cold request takes several seconds while the server fetches candidates from TMDB.
-            // Without a visible indicator the page looks frozen, and a screen reader user gets no
-            // signal at all that anything is happening.
-            showStatus('Finding movies you might like...', { spinner: true });
+            showStatus('Finding films you might like…', { spinner: true });
 
-            // try/finally guarantees the button is restored. Without it, anything thrown outside the
-            // inner per-movie catch - a render error, a sort failure - would leave the button
-            // permanently disabled reading "Finding similar movies...", recoverable only by reload.
+            // try/finally guarantees the button is restored, whatever throws.
             try {
-                await buildAndRenderRecommendations();
+                const pickCount = selectedMovies.length;
+                const data = await withSlowNotice(fetchJson(`${API_URL}/recommend`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ movieIds: selectedMovies.map(m => m.id) })
+                }));
+
+                const { meta } = data;
+                console.log(`Recommendations: ${meta.returned} of ${meta.candidatePoolSize} candidates ` +
+                    `in ${meta.durationMs}ms`);
+                // Partial results are reported rather than silently presented as complete.
+                if (meta.failedCandidates > 0) {
+                    console.warn(`${meta.failedCandidates} candidate lookups failed; results may be incomplete.`);
+                }
+
                 clearStatus();
+                displayRecommendations(data.results, pickCount);
             } catch (error) {
                 console.error('Recommendation run failed:', error);
-                showStatus(
-                    error.message || 'Something went wrong building recommendations.',
-                    { type: 'error', onRetry: () => getRecommendations() }
-                );
+                showStatus(error.message || 'Something went wrong getting recommendations.',
+                    { type: 'error', onRetry: () => getRecommendations() });
             } finally {
-                getRecommendationsBtn.disabled = false;
-                getRecommendationsBtn.textContent = 'Get Recommendations';
+                // require-atomic-updates is a false positive: only this function writes the flag while
+                // a request runs, and the guard at the top keeps a second call from starting.
+                // eslint-disable-next-line require-atomic-updates
+                recommending = false;
+                getRecommendationsBtn.disabled = selectedMovies.length < MIN_MOVIES;
+                getRecommendationsBtn.textContent = 'Get recommendations';
             }
         }
 
         /**
-         * Requests recommendations from the server and renders them.
-         *
-         * The entire pipeline -- candidate generation, detail fetching, scoring, and ranking -- now
-         * runs server-side behind a cache. This previously looped in the browser, issuing up to ~200
-         * sequential round-trips and taking 30-60 seconds; it is now one request.
-         *
-         * Moving it also fixed four bugs that lived in the removed code: candidates were only ever
-         * scored against the first pick that surfaced them, TMDB's recommendations list was discarded
-         * entirely, ties broke by pick order, and one failed request silently dropped ~20 candidates.
-         */
-        async function buildAndRenderRecommendations() {
-            const response = await fetch(`${API_URL}/recommend`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ movieIds: selectedMovies.map(m => m.id) })
-            });
-
-            if (!response.ok) {
-                let message = `Request failed (${response.status})`;
-                try {
-                    const body = await response.json();
-                    if (body && typeof body.error === 'string') message = body.error;
-                } catch {
-                    // Non-JSON error body - keep the status-based message.
-                }
-                throw new Error(message);
-            }
-
-            const { results, meta } = await response.json();
-            console.log(`Recommendations: ${meta.returned} of ${meta.candidatePoolSize} candidates ` +
-                `in ${meta.durationMs}ms`);
-
-            // Partial results are reported rather than silently presented as complete.
-            if (meta.failedCandidates > 0) {
-                console.warn(`${meta.failedCandidates} candidate lookups failed; results may be incomplete.`);
-            }
-
-            displayRecommendations(results);
-        }
-
-        /**
-         * Human-readable names for the feature types the server reports in `contributions`.
-         *
-         * These replace per-item emoji. An icon repeated once per value ("🔑 lgbt 🔑 gay theme
-         * 🔑 homophobia") is pure noise — it costs a glyph per item and never says what the category
-         * actually is. Stating the category once and listing its values under it is shorter and
-         * clearer.
-         *
-         * The server names the *specific* features behind a match rather than category totals,
-         * because cosine similarity decomposes exactly into per-feature contributions. Knowing it
-         * matched on Christopher Nolan is far more useful than "Director +15".
-         *
-         * `dec` (decade) has no entry: the server no longer sends it, because the release year is
-         * already on the card and "Era: 1990s" only restated it. `lang` survives but the server sends
-         * it only when the film is not in English, where it is a genuine reason.
-         */
-        const FEATURE_GROUPS = {
-            d: 'Director',
-            w: 'Writer',
-            c: 'Cast',
-            k: 'Themes',
-            g: 'Genre',
-            lang: 'Language'
-        };
-
-        /**
-         * Display order for those groups.
-         *
-         * Named people first: "same director" is the most concrete reason a recommendation can give.
-         * Themes next, then the broader descriptors, which are usually weak signals anyway — a shared
-         * genre carries little weight once rarity is accounted for.
+         * Human-readable names for the feature types the server reports in `contributions`. The
+         * server names the specific features behind a match (cosine similarity decomposes exactly),
+         * so the dialog can say "directed by Denis Villeneuve" rather than "Director +15".
          */
         const FEATURE_ORDER = ['d', 'w', 'c', 'k', 'g', 'lang'];
 
         /**
-         * Creates a <div> with a class and plain text content.
+         * Turns a result's contributions into phrases, strongest kind of reason first: named people,
+         * then themes, then the broad descriptors (genre, a non-English language).
          *
-         * @param {string} className - CSS class to apply.
-         * @param {string} text - Text content, assigned via textContent (never parsed as markup).
-         * @returns {HTMLDivElement}
+         * @param {object} movie - A result from POST /api/recommend.
+         * @returns {string[]} e.g. ["directed by Alex Garland", "themes of body horror"].
          */
-        function textDiv(className, text) {
-            const div = document.createElement('div');
-            div.className = className;
-            div.textContent = text;
-            return div;
-        }
-
-        /**
-         * Renders the recommendation grid.
-         *
-         * Every string that originates from TMDB - title, overview, the names in "Similar to" - is
-         * assigned through textContent or a DOM property, never interpolated into an HTML string.
-         *
-         * @param {Array<object>} recs - Scored recommendations, already sorted and truncated.
-         */
-        function displayRecommendations(recs) {
-            const movieGrid = document.getElementById('movieGrid');
-            const recommendationsSection = document.getElementById('recommendationsSection');
-
-            movieGrid.replaceChildren();
-
-            if (recs.length === 0) {
-                movieGrid.appendChild(textDiv('empty-state', 'No recommendations found'));
-            } else {
-                recs.forEach(movie => {
-                    const card = document.createElement('div');
-                    card.className = 'movie-card';
-
-                    // The whole card opens the detail dialog. Keyboard-operable rather than
-                    // click-only: role + tabindex + Enter and Space, matching a real <button>.
-                    // aria-haspopup="dialog" tells assistive tech what activating it will do.
-                    card.setAttribute('role', 'button');
-                    card.setAttribute('tabindex', '0');
-                    card.setAttribute('aria-haspopup', 'dialog');
-                    card.setAttribute('aria-label', `${movie.title} — view details`);
-
-                    card.addEventListener('click', () => openDetails(movie, card));
-                    card.addEventListener('keydown', (e) => {
-                        if (e.key !== 'Enter' && e.key !== ' ') return;
-                        // Space would otherwise scroll the page.
-                        e.preventDefault();
-                        openDetails(movie, card);
-                    });
-
-                    const content = document.createElement('div');
-                    content.className = 'movie-card-content';
-
-                    const heading = document.createElement('h3');
-                    heading.textContent = movie.title;
-
-                    const rating = movie.vote_average ? movie.vote_average.toFixed(1) : 'N/A';
-                    // Full text, clamped to two lines by CSS rather than cut here. Truncating to 100
-                    // characters is what made expand-in-place useless — unclamping revealed the same
-                    // truncated string. The dialog shows the whole synopsis regardless.
-                    const overview = movie.overview || '';
-
-                    content.append(
-                        heading,
-                        textDiv('movie-meta', `Year: ${movie.year}`),
-                        textDiv('movie-meta', `Rating: ⭐ ${rating}/10`),
-                        textDiv('movie-meta', overview)
-                    );
-
-                    // --- Match score block ---------------------------------------------------------
-                    const scoreBox = document.createElement('div');
-                    scoreBox.className = 'match-score';
-
-                    // Percentage and meter share a line. The meter makes two cards at 68% and 71%
-                    // distinguishable at a glance, which the bare number does not; discrete ticks
-                    // rather than a smooth bar because segments are easier to compare between cards.
-                    const scoreLine = document.createElement('div');
-                    scoreLine.className = 'score-line';
-
-                    const pct = document.createElement('span');
-                    pct.className = 'score-pct';
-                    pct.textContent = `Match: ${movie.matchScore}%`;
-
-                    const meter = document.createElement('span');
-                    meter.className = 'score-meter';
-                    // Decorative: the adjacent text already states the value, so announcing the ticks
-                    // too would just be noise for a screen reader.
-                    meter.setAttribute('aria-hidden', 'true');
-                    const filled = Math.round((movie.matchScore / 100) * SCORE_TICKS);
-                    for (let i = 0; i < SCORE_TICKS; i++) {
-                        const tick = document.createElement('i');
-                        if (i < filled) tick.className = 'on';
-                        meter.appendChild(tick);
-                    }
-
-                    scoreLine.append(pct, meter);
-                    scoreBox.appendChild(scoreLine);
-
-                    // How many of the user's picks this film genuinely resembles. Meaningful again
-                    // now that the server filters attribution by relative similarity — previously
-                    // this saturated at the number of picks and read identically on every card.
-                    const matched = (movie.similarTo || []).length;
-                    if (matched > 1) {
-                        const multi = document.createElement('div');
-                        multi.className = 'match-multi';
-
-                        const dots = document.createElement('span');
-                        dots.className = 'match-dots';
-                        dots.setAttribute('aria-hidden', 'true');
-                        for (let i = 0; i < selectedMovies.length; i++) {
-                            const dot = document.createElement('i');
-                            if (i < matched) dot.className = 'on';
-                            dots.appendChild(dot);
-                        }
-
-                        const text = document.createElement('span');
-                        text.textContent = `matches ${matched} of your picks`;
-
-                        multi.append(dots, text);
-                        scoreBox.appendChild(multi);
-                    }
-
-                    // The old "🔥 Matches N of your movies!" badge is deliberately gone. Under the
-                    // current model that count saturated at the number of picks -- nearly every film
-                    // shares *something* with every pick (a language, a genre) -- so it rendered
-                    // identically on all 30 cards and said nothing. The named contributions below
-                    // carry the explanation instead.
-
-                    const similarTo = movie.similarTo && movie.similarTo.length > 0
-                        ? movie.similarTo.join(', ')
-                        : 'N/A';
-                    scoreBox.appendChild(textDiv('match-similar', `Because you liked: ${similarTo}`));
-
-                    // Named features behind the match, grouped by type.
-                    //
-                    // Grouping also removes a real duplicate: a writer-director shows up as two
-                    // separate contributions, so the flat list read "Frank Darabont, Frank Darabont".
-                    // Under group headings that becomes "Director: Frank Darabont / Writer: Frank
-                    // Darabont, Stephen King", which is the same information stated once each.
-                    if (movie.contributions && movie.contributions.length > 0) {
-                        const byType = new Map();
-                        for (const c of movie.contributions) {
-                            if (!byType.has(c.type)) byType.set(c.type, []);
-                            byType.get(c.type).push(c.label);
-                        }
-
-                        const breakdown = document.createElement('div');
-                        breakdown.className = 'match-breakdown';
-
-                        for (const type of FEATURE_ORDER) {
-                            const values = byType.get(type);
-                            if (!values || values.length === 0) continue;
-
-                            const row = document.createElement('div');
-                            row.className = 'match-row';
-
-                            const label = document.createElement('span');
-                            label.className = 'match-label';
-                            label.textContent = FEATURE_GROUPS[type] || type;
-
-                            const value = document.createElement('span');
-                            value.className = 'match-values';
-                            // De-duplicated: the same name can legitimately appear twice within a type.
-                            value.textContent = [...new Set(values)].join(', ');
-
-                            row.append(label, value);
-                            breakdown.appendChild(row);
-                        }
-
-                        if (breakdown.childElementCount > 0) scoreBox.appendChild(breakdown);
-                    } else if (movie.breakdown) {
-                        // Legacy shape, still emitted if the TF-IDF artifacts failed to load and the
-                        // server fell back to the old scorer.
-                        const legacyLabels = [
-                            ['genre', '🎭 Genres'], ['director', '🎬 Director'],
-                            ['actors', '👥 Actors'], ['year', '📅 Era'], ['rating', '⭐ Quality']
-                        ];
-                        const parts = legacyLabels
-                            .filter(([key]) => movie.breakdown[key] > 0)
-                            .map(([key, label]) => `${label} (+${movie.breakdown[key]})`);
-                        if (parts.length > 0) {
-                            scoreBox.appendChild(textDiv('match-breakdown', parts.join('  ')));
-                        }
-                    }
-
-                    content.appendChild(scoreBox);
-                    card.append(
-                        buildPoster(movie.poster_path, 'w500', movie.title, 'movie-poster', 280, 400,
-                        POSTER_SIZES),
-                        content
-                    );
-                    movieGrid.appendChild(card);
-                });
+        function reasonPhrases(movie) {
+            const byType = new Map();
+            for (const c of movie.contributions || []) {
+                if (!byType.has(c.type)) byType.set(c.type, []);
+                // De-duplicated: a writer-director appears once per role, not twice within one.
+                if (!byType.get(c.type).includes(c.label)) byType.get(c.type).push(c.label);
             }
-
-            recommendationsSection.style.display = 'block';
-            recommendationsSection.scrollIntoView({ behavior: 'smooth' });
+            const phrase = {
+                d: v => `directed by ${listJoin(v)}`,
+                w: v => `written by ${listJoin(v)}`,
+                c: v => `starring ${listJoin(v)}`,
+                // Keywords arrive sentence-cased ("Humanoid robot"); lower-cased, they read as part of the sentence.
+                k: v => `themes of ${listJoin(v.map(s => s.toLowerCase()))}`,
+                g: v => `${v.length > 1 ? 'the genres' : 'the genre'} ${listJoin(v.map(s => s.toLowerCase()))}`,
+                lang: v => `in ${listJoin(v)}`
+            };
+            return FEATURE_ORDER.filter(t => byType.has(t)).map(t => phrase[t](byType.get(t)));
         }
 
-        /* ===========================================================================================
-           MOVIE DETAIL DIALOG
-           =========================================================================================== */
-
-        const detailOverlay = document.getElementById('detailOverlay');
-        const detailBanner = document.getElementById('detailBanner');
-        const detailTitle = document.getElementById('detailTitle');
-        const detailMeta = document.getElementById('detailMeta');
-        const detailBody = document.getElementById('detailBody');
-        const detailClose = document.getElementById('detailClose');
-
-        /** Element that opened the dialog, so focus can be handed back on close. */
-        let detailOpener = null;
-
         /**
-         * Incremented on every open. The in-flight fetch compares against it before rendering, so
-         * closing the dialog — or opening a different film — discards a response that is no longer
-         * wanted. Same problem the search box has, same fix.
-         */
-        let detailToken = 0;
-
-        /**
-         * Builds one labelled row in the details list.
+         * "Because you liked A and B." from the picks a film resembles.
          *
-         * @param {string} label
-         * @param {string} value
-         * @returns {HTMLDivElement|null} Null when there is nothing to show, so callers can append
-         *   unconditionally without producing empty rows.
+         * @param {string[]} titles
+         * @returns {string}
          */
-        function detailRow(label, value) {
-            if (!value) return null;
-            const row = document.createElement('div');
-            row.className = 'detail-row';
-
-            const l = document.createElement('span');
-            l.className = 'detail-label';
-            l.textContent = label;
-
-            const v = document.createElement('span');
-            v.className = 'detail-value';
-            v.textContent = value;
-
-            row.append(l, v);
-            return row;
+        function becauseYouLiked(titles) {
+            return `Because you liked ${listJoin(titles)}.`;
         }
 
         /**
-         * Formats a runtime in minutes as hours and minutes.
+         * The boxed US age rating. The hidden "Rated" gives screen readers the context the box
+         * gives sighted readers; without it "2018 R 1 h 58 min" reads as a stray letter.
+         *
+         * @param {string} certification - "PG-13", "R" and so on.
+         * @returns {HTMLElement}
+         */
+        function buildCert(certification) {
+            const cert = el('span', 'cert');
+            cert.append(el('span', 'sr-only', 'Rated '), certification);
+            return cert;
+        }
+
+        /**
+         * Formats minutes as "2 h 12 min".
          *
          * @param {number} minutes
          * @returns {string}
@@ -1923,123 +1222,306 @@
             if (!minutes) return '';
             const h = Math.floor(minutes / 60);
             const m = minutes % 60;
-            return h > 0 ? `${h}h ${m}m` : `${m}m`;
+            return h > 0 ? `${h} h ${m} min` : `${m} min`;
         }
 
         /**
-         * Opens the detail dialog for a recommendation.
+         * Builds the red stub: rank, match, and how many picks the film resembles.
          *
-         * Full credits are not in the recommendation payload — it carries only what the card renders —
-         * so they are fetched on demand. The server caches TMDB responses, and every candidate was
-         * already fetched while scoring, so this is normally a cache hit and returns immediately.
-         *
-         * @param {object} movie - A result object from POST /api/recommend.
-         * @param {HTMLElement} opener - The card, so focus can return there on close.
+         * @param {string} className - 'stub' on a ticket, 'd-stub' in the dialog.
+         * @param {object} movie
+         * @param {number} rank - 1-based position in the list.
+         * @returns {HTMLElement}
          */
-        async function openDetails(movie, opener) {
+        function buildStub(className, movie, rank) {
+            const stub = el('div', className);
+            stub.append(
+                el('small', null, 'No.'),
+                el('div', 'rank', String(rank)),
+                el('div', 'pct', `${movie.matchScore}%`),
+                el('small', null, 'match'),
+                el('div', 'of', `${(movie.similarTo || []).length} of ${results.pickCount} picks`)
+            );
+            return stub;
+        }
+
+        /**
+         * Builds one ticket.
+         *
+         * @param {object} movie - A result from POST /api/recommend.
+         * @param {number} rank - 1-based position in the list.
+         * @returns {HTMLLIElement}
+         */
+        function buildTicket(movie, rank) {
+            const li = el('li');
+            const card = el('article', 'movie-card');
+
+            const main = el('div', 'ticket-main');
+            const text = el('div');
+
+            // The heading holds the one focusable control; CSS stretches it over the whole ticket.
+            const heading = el('h3');
+            const open = el('button', 'open', movie.title);
+            open.type = 'button';
+            open.setAttribute('aria-haspopup', 'dialog');
+            open.addEventListener('click', () => openDetails(movie, rank, open));
+            heading.appendChild(open);
+
+            // "2018 [PG-13] 1 h 58 min, Sci-Fi, Drama": the boxed rating separates the year from the
+            // rest. Without one, the comma goes back: "2018, 1 h 58 min".
+            const meta = el('p', 'meta');
+            const year = movie.year && movie.year !== 'N/A' ? movie.year : null;
+            const rest = [
+                movie.runtime ? formatRuntime(movie.runtime) : null,
+                (movie.genres || []).slice(0, 2).join(', ') || null
+            ].filter(Boolean).join(', ');
+            if (movie.certification) {
+                meta.append(...[year, buildCert(movie.certification), rest].filter(Boolean).flatMap((p, i) => i > 0 ? [' ', p] : [p]));
+            } else {
+                meta.append([year, rest].filter(Boolean).join(', '));
+            }
+            if (movie.vote_average) {
+                // TMDB members' average vote. Not an IMDb rating, so the label says whose it is.
+                const score = movie.vote_average.toFixed(1);
+                const rating = el('span', 'rating');
+                rating.setAttribute('role', 'img');
+                rating.setAttribute('aria-label', `Rated ${score} out of 10 by TMDB users`);
+                rating.append(el('span', 'star', '★'), el('b', null, score), el('small', null, '/10'));
+                meta.appendChild(rating);
+            }
+
+            text.append(heading, meta);
+            if (movie.similarTo && movie.similarTo.length > 0) text.appendChild(el('p', 'fans', becauseYouLiked(movie.similarTo)));
+            // Full text, clamped to three lines by CSS. The dialog shows the whole synopsis.
+            if (movie.overview) text.appendChild(el('p', 'desc', movie.overview));
+
+            main.append(buildPoster(movie.poster_path, 'w185', 'movie-poster', 86, 129, POSTER_SIZES), text);
+            card.append(main, buildStub('stub', movie, rank));
+            li.appendChild(card);
+            return li;
+        }
+
+        /**
+         * Appends the next page of tickets.
+         *
+         * @param {boolean} focusNew - Move focus to the first new ticket, so a keyboard user who
+         *   pressed "Show 10 more" lands on what it revealed instead of back at the button.
+         */
+        function showMore(focusNew) {
+            const start = results.shown;
+            const page = results.recs.slice(start, start + PAGE_SIZE);
+            page.forEach((movie, i) => movieGrid.appendChild(buildTicket(movie, start + i + 1)));
+            results.shown = start + page.length;
+
+            $('shown').textContent = results.recs.length > 0 ? `Showing ${results.shown} of ${results.recs.length}` : '';
+            moreButton.hidden = results.shown >= results.recs.length;
+            if (focusNew && page.length > 0) movieGrid.children[start].querySelector('.open').focus();
+        }
+
+        moreButton.addEventListener('click', () => showMore(true));
+
+        /**
+         * Renders a fresh set of recommendations.
+         *
+         * @param {Array<object>} recs - Ranked results, best first.
+         * @param {number} pickCount - Picks the request was made with.
+         */
+        function displayRecommendations(recs, pickCount) {
+            results.recs = recs;
+            results.shown = 0;
+            results.pickCount = pickCount;
+            movieGrid.replaceChildren();
+
+            if (recs.length === 0) {
+                movieGrid.appendChild(el('li', 'empty-state', 'No recommendations found. Try a different mix of picks.'));
+            }
+            showMore(false);
+
+            const section = $('recommendationsSection');
+            section.hidden = false;
+            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            section.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
+        }
+
+        /* ===========================================================================================
+           DETAIL DIALOG
+           =========================================================================================== */
+
+        const detailOverlay = $('detailOverlay');
+        const detailDialog = detailOverlay.querySelector('.detail-dialog');
+        const detailBanner = $('detailBanner');
+        const detailTitle = $('detailTitle');
+        const detailTagline = $('detailTagline');
+        const detailMeta = $('detailMeta');
+        const detailStub = $('detailStub');
+        const detailBody = $('detailBody');
+        const detailClose = $('detailClose');
+
+        /** Element that opened the dialog, so focus can be handed back on close. */
+        let detailOpener = null;
+        /**
+         * Incremented on every open. The in-flight fetch checks it before rendering, so closing the
+         * dialog, or opening another film, discards a response that is no longer wanted.
+         */
+        let detailToken = 0;
+
+        /**
+         * Builds the "Why it is on your list" section. This is the explanation the whole app exists
+         * to give: which picks the film resembles and what, specifically, it shares with them.
+         *
+         * @param {object} movie - A result from POST /api/recommend.
+         * @returns {HTMLElement}
+         */
+        function buildWhy(movie) {
+            const why = el('div', 'detail-why');
+            why.appendChild(el('h3', null, 'Why it is on your list'));
+
+            const lead = `${movie.matchScore}% match.` +
+                (movie.similarTo && movie.similarTo.length ? ` ${becauseYouLiked(movie.similarTo)}` : '');
+            why.appendChild(el('p', null, lead));
+
+            const phrases = reasonPhrases(movie);
+            if (phrases.length > 0) {
+                const text = phrases.join(', ');
+                why.appendChild(el('p', 'match-breakdown', `In common: ${text}.`));
+            } else if (movie.breakdown) {
+                // Legacy shape, still sent if the TF-IDF files failed to load and the server fell back
+                // to the old scorer.
+                const parts = [['genre', 'genres'], ['director', 'director'], ['actors', 'cast'],
+                    ['year', 'era'], ['rating', 'rating']]
+                    .filter(([key]) => movie.breakdown[key] > 0)
+                    .map(([key, label]) => `${label} +${movie.breakdown[key]}`);
+                if (parts.length > 0) why.appendChild(el('p', 'match-breakdown', `Score from ${parts.join(', ')}.`));
+            }
+            return why;
+        }
+
+        /**
+         * Fills the dialog's lower half once the film's full details arrive.
+         *
+         * @param {object} movie - The recommendation.
+         * @param {object|null} details - TMDB details with credits, or null if the fetch failed.
+         * @param {string} [errorMessage] - Why the fetch failed, if it did.
+         */
+        function renderDetails(movie, details, errorMessage) {
+            detailBody.replaceChildren();
+
+            if (details?.backdrop_path) {
+                detailBanner.style.backgroundImage = `url("https://image.tmdb.org/t/p/w1280${details.backdrop_path}")`;
+            }
+            if (details?.tagline) {
+                detailTagline.textContent = details.tagline;
+                detailTagline.hidden = false;
+            }
+
+            detailMeta.replaceChildren();
+            const genres = (details?.genres || []).map(g => g.name);
+            const metaBits = [
+                movie.year && movie.year !== 'N/A' ? movie.year : '',
+                movie.certification ? buildCert(movie.certification) : '',
+                formatRuntime(details?.runtime || movie.runtime),
+                (genres.length ? genres : movie.genres || []).join(', '),
+                movie.vote_average
+                    ? `rated ${movie.vote_average.toFixed(1)}` +
+                      (details?.vote_count ? ` by ${details.vote_count.toLocaleString('en-US')} TMDB users` : ' by TMDB users')
+                    : ''
+            ].filter(Boolean);
+            for (const bit of metaBits) detailMeta.appendChild(typeof bit === 'string' ? el('span', null, bit) : bit);
+
+            const left = el('div');
+            left.appendChild(el('h3', null, 'Story'));
+            left.appendChild(el('p', 'detail-synopsis',
+                details?.overview || movie.overview || 'No synopsis available.'));
+            if (!details) {
+                left.appendChild(el('p', 'detail-loading',
+                    `Couldn’t load the cast and crew. ${errorMessage || ''}`.trim()));
+            }
+            left.appendChild(buildWhy(movie));
+
+            const credits = details?.credits || {};
+            const cast = (credits.cast || []).slice(0, 8);
+            if (cast.length > 0) {
+                left.appendChild(el('h3', null, 'Cast'));
+                const list = el('ul', 'cast');
+                for (const person of cast) {
+                    const li = el('li');
+                    if (person.profile_path) {
+                        const img = document.createElement('img');
+                        img.src = `https://image.tmdb.org/t/p/w185${person.profile_path}`;
+                        img.alt = '';
+                        img.loading = 'lazy';
+                        li.appendChild(img);
+                    } else {
+                        li.appendChild(el('div', 'noface'));
+                    }
+                    li.append(el('b', null, person.name), el('span', null, person.character || ''));
+                    list.appendChild(li);
+                }
+                left.appendChild(list);
+            }
+
+            const crew = credits.crew || [];
+            const byJob = jobs => [...new Set(crew.filter(c => jobs.includes(c.job)).map(c => c.name))];
+            const facts = el('dl', 'facts');
+            const addFact = (label, value) => {
+                const text = Array.isArray(value) ? value.join(', ') : value;
+                if (text) facts.append(el('dt', null, label), el('dd', null, text));
+            };
+            addFact('Directed by', byJob(['Director']));
+            addFact('Written by', byJob(['Writer', 'Screenplay', 'Story']).slice(0, 4));
+            addFact('Music', byJob(['Original Music Composer']));
+            addFact('Cinematography', byJob(['Director of Photography']));
+            if (details?.release_date) {
+                addFact('Released', new Date(`${details.release_date}T00:00`).toLocaleDateString('en-US',
+                    { year: 'numeric', month: 'long', day: 'numeric' }));
+            }
+            addFact('Part of', details?.belongs_to_collection?.name);
+            addFact('Studios', (details?.production_companies || []).slice(0, 3).map(c => c.name));
+            addFact('Country', (details?.production_countries || []).map(c => c.name));
+
+            detailBody.appendChild(left);
+            if (facts.childElementCount > 0) detailBody.appendChild(facts);
+        }
+
+        /**
+         * Opens the dialog for a recommendation. What the ticket already knows shows at once; cast,
+         * crew and artwork are fetched on demand, normally a cache hit because every candidate was
+         * fetched while scoring.
+         *
+         * @param {object} movie - A result from POST /api/recommend.
+         * @param {number} rank - Its position in the list.
+         * @param {HTMLElement} opener - The ticket's button, so focus can return there.
+         */
+        async function openDetails(movie, rank, opener) {
             detailOpener = opener;
             const token = ++detailToken;
 
             detailTitle.textContent = movie.title;
-            detailMeta.textContent = '';
-            detailBody.replaceChildren();
+            detailTagline.hidden = true;
+            detailTagline.textContent = '';
+            detailMeta.replaceChildren();
             detailBanner.style.backgroundImage = '';
+            detailStub.replaceChildren(buildStub('d-stub', movie, rank));
+            $('detailBody').replaceChildren(el('p', 'detail-loading', 'Loading details…'));
 
             detailOverlay.hidden = false;
-            // Stop the page behind scrolling while the dialog is open.
+            detailDialog.scrollTop = 0;
+            // Stop the page behind from scrolling while the dialog is open.
             document.body.style.overflow = 'hidden';
             detailClose.focus();
 
-            const loading = document.createElement('div');
-            loading.className = 'detail-loading';
-            loading.textContent = 'Loading details...';
-            detailBody.appendChild(loading);
-
             let details = null;
+            let errorMessage = '';
             try {
                 details = await fetchJson(`${API_URL}/movie/${movie.id}`);
             } catch (error) {
+                errorMessage = error.message;
                 console.error('Could not load details:', error);
             }
 
-            // Closed, or a different film opened, while the request was in flight.
+            // Closed, or another film opened, while the request was in flight.
             if (token !== detailToken || detailOverlay.hidden) return;
-
-            detailBody.replaceChildren();
-
-            if (details?.backdrop_path) {
-                detailBanner.style.backgroundImage =
-                    `url("https://image.tmdb.org/t/p/w1280${details.backdrop_path}")`;
-            }
-
-            const genres = (details?.genres || []).map(g => g.name).join(', ');
-            const metaBits = [
-                movie.year,
-                formatRuntime(details?.runtime),
-                genres,
-                movie.vote_average ? `★ ${movie.vote_average.toFixed(1)}/10` : ''
-            ].filter(Boolean);
-            detailMeta.textContent = metaBits.join('  •  ');
-
-            // --- Synopsis: the full text, which is what the card could not show ---------------------
-            const synopsis = document.createElement('p');
-            synopsis.className = 'detail-synopsis';
-            synopsis.textContent = details?.overview || movie.overview || 'No synopsis available.';
-            detailBody.appendChild(synopsis);
-
-            // --- Why it was recommended --------------------------------------------------------------
-            if (movie.similarTo?.length || movie.contributions?.length) {
-                const why = document.createElement('section');
-                why.className = 'detail-section';
-
-                const h = document.createElement('h3');
-                h.textContent = `Why this — ${movie.matchScore}% match`;
-                why.appendChild(h);
-
-                const rowSimilar = detailRow('Because you liked', (movie.similarTo || []).join(', '));
-                if (rowSimilar) why.appendChild(rowSimilar);
-
-                const byType = new Map();
-                for (const c of movie.contributions || []) {
-                    if (!byType.has(c.type)) byType.set(c.type, []);
-                    byType.get(c.type).push(c.label);
-                }
-                for (const type of FEATURE_ORDER) {
-                    const values = byType.get(type);
-                    if (!values) continue;
-                    const row = detailRow(FEATURE_GROUPS[type] || type, [...new Set(values)].join(', '));
-                    if (row) why.appendChild(row);
-                }
-
-                detailBody.appendChild(why);
-            }
-
-            // --- Cast and crew, from the fetched credits ---------------------------------------------
-            if (details?.credits) {
-                const crew = details.credits.crew || [];
-                const directors = [...new Set(crew.filter(c => c.job === 'Director').map(c => c.name))];
-                const writers = [...new Set(crew
-                    .filter(c => ['Writer', 'Screenplay', 'Story'].includes(c.job))
-                    .map(c => c.name))];
-                const cast = (details.credits.cast || []).slice(0, 6).map(c => c.name);
-
-                const section = document.createElement('section');
-                section.className = 'detail-section';
-
-                const h = document.createElement('h3');
-                h.textContent = 'Cast and crew';
-                section.appendChild(h);
-
-                for (const row of [
-                    detailRow('Director', directors.join(', ')),
-                    detailRow('Writers', writers.slice(0, 4).join(', ')),
-                    detailRow('Cast', cast.join(', '))
-                ]) {
-                    if (row) section.appendChild(row);
-                }
-
-                if (section.childElementCount > 1) detailBody.appendChild(section);
-            }
+            renderDetails(movie, details, errorMessage);
         }
 
         /** Closes the dialog and returns focus to whatever opened it. */
@@ -2060,33 +1542,44 @@
         });
 
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && !detailOverlay.hidden) closeDetails();
+            if (detailOverlay.hidden) return;
+            if (e.key === 'Escape') {
+                closeDetails();
+                return;
+            }
+            // Keep Tab inside the dialog: aria-modal says the page behind is inert, so focus must be too.
+            if (e.key === 'Tab') {
+                const focusable = [...detailDialog.querySelectorAll('button, a[href], [tabindex]:not([tabindex="-1"])')];
+                const first = focusable[0];
+                const last = focusable[focusable.length - 1];
+                if (!focusable.includes(document.activeElement)) {
+                    e.preventDefault();
+                    (e.shiftKey ? last : first).focus();
+                } else if (e.shiftKey && document.activeElement === first) {
+                    e.preventDefault();
+                    last.focus();
+                } else if (!e.shiftKey && document.activeElement === last) {
+                    e.preventDefault();
+                    first.focus();
+                }
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('.search-box')) setSuggestionsOpen(false);
         });
 
         /**
-         * Restores any saved picks and renders the initial state.
-         *
-         * Runs last so every function it depends on is defined. `updateSelectedMovies()` is called
-         * unconditionally because it also sets the counter and the button's disabled state — skipping
-         * it when nothing was restored would leave the UI showing stale defaults.
+         * Restores saved picks and renders the initial state. Runs last so everything it uses is
+         * defined; updateSelectedMovies() runs either way because it also sets the hint and button.
          */
         (function init() {
             const restored = loadPicks();
             updateSelectedMovies();
-
             if (restored > 0) {
-                showStatus(
-                    `Restored ${restored} movie${restored === 1 ? '' : 's'} from your last visit.`,
-                    { type: 'info' }
-                );
+                showStatus(`Restored ${restored} film${restored === 1 ? '' : 's'} from your last visit.`);
             }
         })();
-
-        document.addEventListener('click', (e) => {
-            if (!e.target.closest('.search-box')) {
-                setSuggestionsOpen(false);
-            }
-        });
     </script>
 </body>
 </html>

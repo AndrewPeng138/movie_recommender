@@ -1,4 +1,7 @@
-# 🎬 Movie Recommender
+# 🎬 Second Feature
+
+That's the site's name. The repository and the cloud resources keep the project's original name,
+`movie_recommender`.
 
 Pick 3–10 movies you love and get 30 recommendations ranked by a match score — with a visible
 breakdown of *why* each one was suggested.

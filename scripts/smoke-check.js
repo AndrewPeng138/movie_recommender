@@ -76,7 +76,7 @@ async function main() {
 
     const page = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     const html = await page.text();
-    if (page.status !== 200 || !html.includes('<title>Movie Recommender</title>')) {
+    if (page.status !== 200 || !html.includes('<title>Second Feature</title>')) {
         fail(`GET / returned HTTP ${page.status} without the frontend's title`);
     }
     pass('frontend served');
