@@ -1200,6 +1200,19 @@
         }
 
         /**
+         * The boxed US age rating. The hidden "Rated" gives screen readers the context the box
+         * gives sighted readers; without it "2018 R 1 h 58 min" reads as a stray letter.
+         *
+         * @param {string} certification - "PG-13", "R" and so on.
+         * @returns {HTMLElement}
+         */
+        function buildCert(certification) {
+            const cert = el('span', 'cert');
+            cert.append(el('span', 'sr-only', 'Rated '), certification);
+            return cert;
+        }
+
+        /**
          * Formats minutes as "2 h 12 min".
          *
          * @param {number} minutes
@@ -1254,15 +1267,19 @@
             open.addEventListener('click', () => openDetails(movie, rank, open));
             heading.appendChild(open);
 
-            // "2018 [PG-13] 1 h 58 min, Sci-Fi, Drama": the boxed rating separates the year from the rest.
+            // "2018 [PG-13] 1 h 58 min, Sci-Fi, Drama": the boxed rating separates the year from the
+            // rest. Without one, the comma goes back: "2018, 1 h 58 min".
             const meta = el('p', 'meta');
             const year = movie.year && movie.year !== 'N/A' ? movie.year : null;
             const rest = [
                 movie.runtime ? formatRuntime(movie.runtime) : null,
                 (movie.genres || []).slice(0, 2).join(', ') || null
             ].filter(Boolean).join(', ');
-            const parts = [year, movie.certification ? el('span', 'cert', movie.certification) : null, rest].filter(Boolean);
-            parts.forEach((part, i) => meta.append(...(i > 0 ? [' ', part] : [part])));
+            if (movie.certification) {
+                meta.append(...[year, buildCert(movie.certification), rest].filter(Boolean).flatMap((p, i) => i > 0 ? [' ', p] : [p]));
+            } else {
+                meta.append([year, rest].filter(Boolean).join(', '));
+            }
             if (movie.vote_average) {
                 // TMDB members' average vote. Not an IMDb rating, so the label says whose it is.
                 const score = movie.vote_average.toFixed(1);
@@ -1401,7 +1418,7 @@
             const genres = (details?.genres || []).map(g => g.name);
             const metaBits = [
                 movie.year && movie.year !== 'N/A' ? movie.year : '',
-                movie.certification ? el('span', 'cert', movie.certification) : '',
+                movie.certification ? buildCert(movie.certification) : '',
                 formatRuntime(details?.runtime || movie.runtime),
                 (genres.length ? genres : movie.genres || []).join(', '),
                 movie.vote_average

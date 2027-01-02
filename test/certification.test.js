@@ -33,6 +33,14 @@ test('the US theatrical rating wins, even when another release is listed first',
 
 test('falls back to any rated US release when the theatrical one is unrated', () => {
     assert.equal(usCertification(releases(['US', [['', 3], ['PG', 4]]])), 'PG');
+    // A limited cinema release counts as a cinema release.
+    assert.equal(usCertification(releases(['US', [['PG', 4], ['R', 2]]])), 'R');
+});
+
+test('a real rating beats "NR", and "NR" is kept only when it is all there is', () => {
+    assert.equal(usCertification(releases(['US', [['NR', 5], ['R', 2]]])), 'R');
+    assert.equal(usCertification(releases(['US', [['NR', 3], ['PG-13', 4]]])), 'PG-13');
+    assert.equal(usCertification(releases(['US', [['NR', 4]]])), 'NR');
 });
 
 test('no US rating means null, not another country\'s rating', () => {

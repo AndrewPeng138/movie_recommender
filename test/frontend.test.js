@@ -298,12 +298,13 @@ test('recommendations render with their explanations', async () => {
     assert.equal(doc.querySelectorAll('#movieGrid .match-breakdown').length, 0,
         'the contribution list belongs in the dialog, not on the ticket');
     // Runtime and genres come from the 9.1 fields on the recommendation itself.
-    assert.match(doc.querySelector('.movie-card .meta').textContent, /^2018 R 1 h 58 min, Sci-Fi, Drama/);
-    assert.equal(doc.querySelector('.movie-card .meta .cert').textContent, 'R');
-    // No rating: no empty box, and the year runs straight into the runtime.
+    // The box shows "R"; screen readers hear "Rated R".
+    assert.match(doc.querySelector('.movie-card .meta').textContent, /^2018 Rated R 1 h 58 min, Sci-Fi, Drama/);
+    assert.equal(doc.querySelector('.movie-card .meta .cert .sr-only').textContent, 'Rated ');
+    // No rating: no empty box, and the comma after the year comes back.
     const second = doc.querySelectorAll('.movie-card .meta')[1];
     assert.equal(second.querySelector('.cert'), null);
-    assert.match(second.textContent, /^2017 1 h 58 min/);
+    assert.match(second.textContent, /^2017, 1 h 58 min/);
     assert.equal(doc.querySelector('.movie-card .rating').getAttribute('aria-label'),
         'Rated 7.5 out of 10 by TMDB users');
 
@@ -397,7 +398,7 @@ test('a card opens the detail dialog', async () => {
     assert.match(why, /directed by Alex Garland/);
     assert.match(why, /themes of body horror/);
     assert.match(body, /Because you liked Arrival, Ex Machina and Her/);
-    assert.equal(doc.querySelector('#detailMeta .cert').textContent, 'R');
+    assert.equal(doc.querySelector('#detailMeta .cert').textContent, 'Rated R');
     assert.match(body, /Natalie Portman/, 'cast should come from the fetched credits');
     assert.match(doc.querySelector('#detailBody .facts').textContent, /Directed by\s*Alex Garland/);
     assert.equal(doc.querySelector('#detailStub .rank').textContent, '1');
