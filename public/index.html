@@ -76,7 +76,7 @@
 
         /*
          * Each recommendation is a cinema ticket: the film on the main part, its place in the list
-         * and its match on the red stub. "For fans of" carries the reason on the ticket; the full
+         * and its match on the red stub. "Because you liked" carries the reason on the ticket; the full
          * reasoning, cast and crew open from it.
          *
          * Paper (light) is the default; Night (dark) swaps the same variables.
@@ -273,6 +273,8 @@
         .movie-poster { width: 86px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px; background: var(--rule); }
         .movie-card h3 { font: 600 23px/1.12 var(--serif); overflow-wrap: anywhere; }
         .meta { color: var(--soft); font-size: 13.5px; margin: 3px 0 8px; }
+        /* The boxed mark is how age ratings are printed on posters and listings, so it reads at a glance. */
+        .cert { display: inline-block; border: 1px solid currentColor; border-radius: 2px; padding: 0 4px; font-size: 12px; font-weight: 600; line-height: 1.45; }
         .rating { display: flex; align-items: baseline; gap: 4px; font-size: 13.5px; color: var(--ink); margin-top: 2px; }
         .rating b { font-size: 15px; }
         .rating .star { color: var(--star); }
@@ -347,6 +349,7 @@
         .tagline { font: italic 400 19px/1.35 var(--serif); color: var(--soft); margin-top: 6px; }
         .tagline[hidden] { display: none; }
         .d-meta { color: var(--soft); font-size: 14.5px; margin-top: 10px; display: flex; flex-wrap: wrap; column-gap: 18px; }
+        .d-meta .cert { align-self: center; }
         .d-stub {
             background: var(--red); color: var(--stub-ink); text-align: center; padding: 14px 8px; border-radius: 6px;
         }
@@ -1187,13 +1190,13 @@
         }
 
         /**
-         * "For fans of A and B." from the picks a film resembles.
+         * "Because you liked A and B." from the picks a film resembles.
          *
          * @param {string[]} titles
          * @returns {string}
          */
-        function fansOf(titles) {
-            return `For fans of ${listJoin(titles)}.`;
+        function becauseYouLiked(titles) {
+            return `Because you liked ${listJoin(titles)}.`;
         }
 
         /**
@@ -1251,11 +1254,15 @@
             open.addEventListener('click', () => openDetails(movie, rank, open));
             heading.appendChild(open);
 
-            const meta = el('p', 'meta', [
-                movie.year && movie.year !== 'N/A' ? movie.year : null,
+            // "2018 [PG-13] 1 h 58 min, Sci-Fi, Drama": the boxed rating separates the year from the rest.
+            const meta = el('p', 'meta');
+            const year = movie.year && movie.year !== 'N/A' ? movie.year : null;
+            const rest = [
                 movie.runtime ? formatRuntime(movie.runtime) : null,
                 (movie.genres || []).slice(0, 2).join(', ') || null
-            ].filter(Boolean).join(', '));
+            ].filter(Boolean).join(', ');
+            const parts = [year, movie.certification ? el('span', 'cert', movie.certification) : null, rest].filter(Boolean);
+            parts.forEach((part, i) => meta.append(...(i > 0 ? [' ', part] : [part])));
             if (movie.vote_average) {
                 // TMDB members' average vote. Not an IMDb rating, so the label says whose it is.
                 const score = movie.vote_average.toFixed(1);
@@ -1267,7 +1274,7 @@
             }
 
             text.append(heading, meta);
-            if (movie.similarTo && movie.similarTo.length > 0) text.appendChild(el('p', 'fans', fansOf(movie.similarTo)));
+            if (movie.similarTo && movie.similarTo.length > 0) text.appendChild(el('p', 'fans', becauseYouLiked(movie.similarTo)));
             // Full text, clamped to three lines by CSS. The dialog shows the whole synopsis.
             if (movie.overview) text.appendChild(el('p', 'desc', movie.overview));
 
@@ -1353,7 +1360,7 @@
             why.appendChild(el('h3', null, 'Why it is on your list'));
 
             const lead = `${movie.matchScore}% match.` +
-                (movie.similarTo && movie.similarTo.length ? ` ${fansOf(movie.similarTo)}` : '');
+                (movie.similarTo && movie.similarTo.length ? ` ${becauseYouLiked(movie.similarTo)}` : '');
             why.appendChild(el('p', null, lead));
 
             const phrases = reasonPhrases(movie);
@@ -1394,6 +1401,7 @@
             const genres = (details?.genres || []).map(g => g.name);
             const metaBits = [
                 movie.year && movie.year !== 'N/A' ? movie.year : '',
+                movie.certification ? el('span', 'cert', movie.certification) : '',
                 formatRuntime(details?.runtime || movie.runtime),
                 (genres.length ? genres : movie.genres || []).join(', '),
                 movie.vote_average
@@ -1401,7 +1409,7 @@
                       (details?.vote_count ? ` by ${details.vote_count.toLocaleString('en-US')} TMDB users` : ' by TMDB users')
                     : ''
             ].filter(Boolean);
-            for (const bit of metaBits) detailMeta.appendChild(el('span', null, bit));
+            for (const bit of metaBits) detailMeta.appendChild(typeof bit === 'string' ? el('span', null, bit) : bit);
 
             const left = el('div');
             left.appendChild(el('h3', null, 'Story'));

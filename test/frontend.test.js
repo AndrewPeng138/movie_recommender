@@ -113,6 +113,8 @@ function stubFetch(url, init) {
                 // 9.1 shape: runtime and genre names ride along for the ticket's meta line.
                 runtime: 118,
                 genres: m.genres.map(g => g.name),
+                // US age rating; null when TMDB has none, as for the second film here.
+                certification: i === 1 ? null : 'R',
                 matchScore: 90 - i,
                 // Phase 3 shape: named feature contributions replace fixed category totals.
                 contributions: [
@@ -292,11 +294,16 @@ test('recommendations render with their explanations', async () => {
 
     // The ticket states the reason in the programme's voice. The named contributions moved to the
     // dialog in 9.1 (asserted there): keywords on the ticket read as random to the user.
-    assert.match(doc.querySelector('.movie-card .fans').textContent, /^For fans of Arrival, Ex Machina and Her\.$/);
+    assert.match(doc.querySelector('.movie-card .fans').textContent, /^Because you liked Arrival, Ex Machina and Her\.$/);
     assert.equal(doc.querySelectorAll('#movieGrid .match-breakdown').length, 0,
         'the contribution list belongs in the dialog, not on the ticket');
     // Runtime and genres come from the 9.1 fields on the recommendation itself.
-    assert.match(doc.querySelector('.movie-card .meta').textContent, /^2018, 1 h 58 min, Sci-Fi, Drama/);
+    assert.match(doc.querySelector('.movie-card .meta').textContent, /^2018 R 1 h 58 min, Sci-Fi, Drama/);
+    assert.equal(doc.querySelector('.movie-card .meta .cert').textContent, 'R');
+    // No rating: no empty box, and the year runs straight into the runtime.
+    const second = doc.querySelectorAll('.movie-card .meta')[1];
+    assert.equal(second.querySelector('.cert'), null);
+    assert.match(second.textContent, /^2017 1 h 58 min/);
     assert.equal(doc.querySelector('.movie-card .rating').getAttribute('aria-label'),
         'Rated 7.5 out of 10 by TMDB users');
 
@@ -389,7 +396,8 @@ test('a card opens the detail dialog', async () => {
     const why = doc.querySelector('#detailBody .match-breakdown').textContent;
     assert.match(why, /directed by Alex Garland/);
     assert.match(why, /themes of body horror/);
-    assert.match(body, /For fans of Arrival, Ex Machina and Her/);
+    assert.match(body, /Because you liked Arrival, Ex Machina and Her/);
+    assert.equal(doc.querySelector('#detailMeta .cert').textContent, 'R');
     assert.match(body, /Natalie Portman/, 'cast should come from the fetched credits');
     assert.match(doc.querySelector('#detailBody .facts').textContent, /Directed by\s*Alex Garland/);
     assert.equal(doc.querySelector('#detailStub .rank').textContent, '1');
