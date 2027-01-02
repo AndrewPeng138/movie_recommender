@@ -23,8 +23,8 @@ refuses to run against any other subscription.
 
 1. `az login`, then `bash infra/bootstrap.sh`. It registers the resource providers and creates the
    shared storage account. Safe to re-run.
-2. Upload the frozen corpus to the `corpus` container as `corpus.tar.gz` (see `docs/CORPUS.md`). Its
-   SHA-256 must match `eval/corpus.sha256`.
+2. Upload the frozen corpus to the `corpus` container as `corpus.tar.gz`, with the command in step 7
+   of `docs/CORPUS.md`. Its SHA-256 must match `eval/corpus.sha256`.
 3. Build the app from code, in two steps (the next section).
 4. In the GHCR package settings, under **Manage Actions access**, give this repository **Write**.
    Without it the deploy job cannot push images.

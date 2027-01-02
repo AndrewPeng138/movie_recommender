@@ -41,7 +41,9 @@ const path = require('path');
 
 // Force the disk cache: eval reads the frozen corpus and must never silently re-fetch it.
 process.env.CACHE_DIR = process.env.CACHE_DIR || path.join(__dirname, '..', '.cache');
-process.env.CACHE_TTL_MS = process.env.CACHE_TTL_MS || String(365 * 24 * 60 * 60 * 1000);
+// A film fetched here (a real-key run) lives 150 days, the same as scripts/build-corpus.js, so no entry
+// outlasts TMDB's six-month limit on keeping their data.
+process.env.CACHE_TTL_MS = process.env.CACHE_TTL_MS || String(150 * 24 * 60 * 60 * 1000);
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 

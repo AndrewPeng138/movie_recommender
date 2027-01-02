@@ -187,7 +187,8 @@ name gets run as a test in CI. That is why the release smoke test is `scripts/sm
 **The cache backend is chosen by `CACHE_DIR`.** Unset → in-memory LRU (production). Set → sharded
 JSON on disk (local dev, corpus build, eval). Production must never need the disk backend.
 
-**The evaluation corpus is frozen deliberately.** Entries carry a one-year TTL. This is about
+**The evaluation corpus is frozen deliberately.** Entries carry a five-month (150-day) TTL, because
+TMDB's terms allow keeping their data for at most six months; rebuild it before then. This is about
 reproducibility, not staleness: a baseline measured against a corpus that silently re-fetched is not
 comparable to a later run. See `docs/CORPUS.md` before refreshing it.
 

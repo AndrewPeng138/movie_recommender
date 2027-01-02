@@ -44,9 +44,10 @@ films**. A film's director does not change. This is why a frozen corpus stays va
 Four cases, and only these:
 
 1. **You need data the corpus doesn't have.** Adding a new feature to the model — a new TMDB endpoint
-   or field — requires fetching it. This is *incremental*, not a rebuild: the cache is keyed per
-   endpoint, so adding `/videos` fetches only `/videos` for each film and leaves everything else
-   untouched. (This is exactly why keywords were fetched up front in Phase 1 — to avoid a second pass.)
+   or field — requires fetching it. Do it as a full rebuild (the next section), not by adding to the
+   current corpus. The cache is keyed per endpoint, so adding `/videos` on top would fetch only
+   `/videos`, and the freeze that follows would push every old entry's expiry out by another five
+   months, past TMDB's limit. (This is why keywords were fetched up front in Phase 1.)
 
 2. **You scale to a bigger dataset.** Moving from `ml-latest-small` (9.7k films) to `ml-25m` (62k
    films) for final validation. That is a new corpus, and it needs its own baseline.
@@ -74,7 +75,7 @@ Build into an **empty** directory, never over the old corpus: every entry must c
 or old data survives the refresh. `CACHE_DIR` points every script at it.
 
 ```bash
-export CACHE_DIR=/path/to/new/.cache   # empty; keep the old corpus until the new one is in CI
+export CACHE_DIR=/path/to/new/.cache   # empty; step 8 deletes the old corpus once the new one is in CI
 
 # 1. Details, keywords and similar/recommendations lists for every MovieLens film
 node scripts/build-corpus.js --candidates
@@ -89,7 +90,7 @@ for split in test tune all; do
         --seed 42 --out /tmp/fill-$split.json
 done
 
-# 3. Freeze for five months and regenerate the manifest (set its cacheDir back to ".cache")
+# 3. Freeze for five months and regenerate the manifest
 node scripts/freeze-corpus.js
 
 # 4. Re-measure with a placeholder key, so a miss cannot fetch, using eval/gate.js's settings
@@ -103,8 +104,19 @@ TMDB_API_KEY=placeholder node eval/harness.js --model tfidf --generator tmdb --s
 tar -czf corpus.tar.gz -C /path/to/new .cache
 sha256sum corpus.tar.gz    # replaces the corpus.tar.gz line in eval/corpus.sha256
 
-# 7. Commit the baseline, the manifest and eval/corpus.sha256 together. Upload the archive to the
-#    corpus container (docs/DEPLOY.md) before merging, or the gate fails its checksum.
+# 7. Commit the baseline, the manifest and eval/corpus.sha256 together. Upload the archive just
+#    before merging. From then until the merge, every other PR and any re-run on main fails the
+#    checksum, so keep that window short.
+az storage blob upload --auth-mode login --account-name stmovierecf082bd \
+    --container-name corpus --name corpus.tar.gz --file corpus.tar.gz --overwrite
+
+# 8. After the merge's CI passes, delete the old data. Blob versioning keeps the replaced archive
+#    as an older version with no expiry, so delete that version explicitly (soft delete then keeps
+#    it 7 more days). Replace your local .cache with the new corpus too.
+az storage blob list --auth-mode login --account-name stmovierecf082bd --container-name corpus \
+    --include v --query "[?name=='corpus.tar.gz'].{version:versionId, current:isCurrentVersion}" -o table
+az storage blob delete --auth-mode login --account-name stmovierecf082bd --container-name corpus \
+    --name corpus.tar.gz --version-id <the version where current is false>
 ```
 
 Step 2 exists because a run reads far more than MovieLens films. On the 2027-01-02 corpus, a hybrid
@@ -132,7 +144,8 @@ and its baseline merged in time.
 Baselines measured on different corpora are not comparable. On the 2027-01-02 rebuild, the same code
 and settings scored hitRate@30 0.7067 ± 0.0516 (was 0.75 ± 0.0491) and precision@30 0.093 ± 0.0118
 (was 0.100 ± 0.0128): 13 fewer of 300 users found a film they liked, and 0.2 fewer liked films per
-screen of 30. Both differences are inside the intervals. The likely cause is that TMDB's
+screen of 30. Each drop is more than half its interval but smaller than the whole of it, so both
+are directionally lower, not established. The likely cause is that TMDB's
 similar/recommendations lists changed: the held-out film reached the candidate pool for 75.0% of
 users, against 79.7% before.
 
@@ -152,7 +165,8 @@ step 2 sent 7,488 (test, 6m 31s), 2,106 (tune, 3m 24s) and 1,182 (all, 2m 26s). 
 retries.
 
 Builds are **resumable** — everything is written through the disk cache, so an interrupted run picks
-up where it left off. It is always safe to re-run.
+up where it left off. Re-running is safe into the same new directory during a build; never run one
+over an old corpus (see "How to refresh").
 
 ## Known gaps
 
